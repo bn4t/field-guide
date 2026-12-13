@@ -1,0 +1,41 @@
+# electron-builder config for the Field Guide desktop app (run via `npm run electron:dist`).
+# Paths are relative to the project root.
+appId: ch.fieldguide.app
+productName: Field Guide
+copyright: Field Guide
+
+directories:
+  output: release
+  buildResources: build
+
+# Only the bundled main/preload and the Angular build. electron-dist/main.cjs is
+# self-contained (esbuild), so no node_modules are shipped.
+files:
+  - package.json
+  - electron-dist/*.cjs
+  - dist/field-guide/browser/**/*
+  # Angular's service worker cannot run under app:// (no allowServiceWorkers).
+  - "!node_modules/**/*"
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+    - target: zip
+      arch: [arm64]
+  category: public.app-category.role-playing-games
+  icon: build/icon.png
+  darkModeSupport: true
+  # No code signing (local builds). electron-builder still ad-hoc signs arm64 if required.
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  artifactName: Field-Guide-${version}-${arch}-mac.${ext}
+
+dmg:
+  title: Field Guide
+  artifactName: Field-Guide-${version}-${arch}.${ext}

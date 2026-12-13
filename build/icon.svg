@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Field Guide app icon source. Rendered to icon.png with: rsvg-convert -w 1024 -h 1024 build/icon.svg -o build/icon.png -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232d34"/>
+      <stop offset="1" stop-color="#0f1417"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0c97f"/>
+      <stop offset="1" stop-color="#c98f3c"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5fd7b4"/>
+      <stop offset="1" stop-color="#2f9c7f"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: 824×824 body centred on a 1024 canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="104" y="104" width="816" height="816" rx="181" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="4"/>
+  <g stroke="url(#brass)" stroke-width="22" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <polygon points="512,395 652,635 372,635" fill="url(#face)" fill-opacity="0.9"/>
+    <polygon points="512,232 772,382 772,682 512,832 252,682 252,382"/>
+    <path d="M512,232 L512,395 M252,382 L512,395 L772,382 M252,382 L372,635 L252,682 M372,635 L512,832 L652,635 M772,382 L652,635 L772,682"/>
+  </g>
+</svg>

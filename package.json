@@ -1,0 +1,48 @@
+{
+  "name": "field-guide",
+  "version": "2.0.0",
+  "description": "Field Guide: a desktop companion for one D&D character per campaign",
+  "main": "electron-dist/main.cjs",
+  "scripts": {
+    "ng": "ng",
+    "wiki": "python3 -B scripts/wiki.py",
+    "start": "ng serve",
+    "build": "ng build",
+    "watch": "ng build --watch --configuration development",
+    "test": "ng test",
+    "electron:compile": "tsc -p tsconfig.electron.json && node electron/build.mjs",
+    "electron:dev": "npm run electron:compile && FIELD_GUIDE_DEV_URL=${FIELD_GUIDE_DEV_URL:-http://127.0.0.1:4200} electron .",
+    "electron:start": "ng build && npm run electron:compile && electron .",
+    "electron:dist": "ng build && npm run electron:compile && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config electron/electron-builder.yml --mac --arm64 --publish never",
+    "test:electron": "vitest run --config electron/vitest.config.mts",
+    "electron:smoke": "npm run electron:compile && FIELD_GUIDE_SMOKE=1 electron .",
+    "test:engine": "vitest run --config vitest.engine.config.ts"
+  },
+  "private": true,
+  "packageManager": "npm@11.19.0",
+  "dependencies": {
+    "@angular/common": "^22.1.0",
+    "@angular/compiler": "^22.1.0",
+    "@angular/core": "^22.1.0",
+    "@angular/forms": "^22.1.0",
+    "@angular/platform-browser": "^22.1.0",
+    "@fontsource/instrument-sans": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/young-serif": "^5.3.0",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.1.3",
+    "@angular/cli": "^22.1.3",
+    "@angular/compiler-cli": "^22.1.0",
+    "@types/node": "24.19.2",
+    "electron": "45.2.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "jsdom": "^30.0.1",
+    "prettier": "^3.8.1",
+    "typescript": "~6.0.2",
+    "vitest": "^4.1.10"
+  }
+}

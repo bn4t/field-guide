@@ -1,0 +1,283 @@
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, untracked } from '@angular/core';
+import { Game, SCREENS, Screen } from '../game/game';
+import { MenuCommand } from '../platform/bridge';
+import { Icon, MOD_KEY, typing } from '../ui/ui';
+import { SaveStatus, Titlebar } from './titlebar';
+import { Sidebar } from './sidebar';
+import { Inspector } from './inspector';
+import { DiceTray } from './dice-tray';
+import { Toasts } from './toasts';
+import { PlayScreen } from '../screens/play';
+import { SpellsScreen } from '../screens/spells';
+import { ChecksScreen } from '../screens/checks';
+import { SatchelScreen } from '../screens/satchel';
+import { CompanionScreen } from '../screens/companion';
+import { JournalScreen } from '../screens/journal';
+import { SheetScreen } from '../screens/sheet';
+import { WikiScreen } from '../screens/wiki';
+import { LibraryScreen } from '../screens/library';
+import { AttackSheet } from '../overlays/attack';
+import { Palette } from '../overlays/palette';
+import { RestDialog } from '../overlays/rest';
+import { TimeDialog } from '../overlays/time';
+import { ConditionDialog } from '../overlays/condition';
+import { BackupsDialog } from '../overlays/backups';
+import { EffectDialog } from '../overlays/effect';
+import { CannonDialog } from '../overlays/cannon';
+import { Hud } from '../hud/hud';
+
+const GO: Partial<Record<MenuCommand, Screen>> = {
+  'go-play': 'play', 'go-spells': 'spells', 'go-checks': 'checks', 'go-satchel': 'satchel',
+  'go-companion': 'companion', 'go-journal': 'journal', 'go-sheet': 'sheet', 'go-library': 'library', 'go-wiki': 'wiki',
+};
+
+@Component({
+  selector: 'fg-root',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    Icon, Titlebar, SaveStatus, Sidebar, Inspector, DiceTray, Toasts,
+    PlayScreen, SpellsScreen, ChecksScreen, SatchelScreen, CompanionScreen, JournalScreen, SheetScreen, LibraryScreen, WikiScreen,
+    AttackSheet, Palette, RestDialog, TimeDialog, ConditionDialog, BackupsDialog, EffectDialog, CannonDialog, Hud,
+  ],
+  host: {
+    class: 'app',
+    '[class.hudwin]': 'hud',
+    '[attr.data-skin]': 'game.skin()',
+    '[attr.data-char]': 'game.def().id',
+    '[attr.data-platform]': 'game.platform',
+    '[attr.data-sidebar]': 'game.settings().sidebar ? "on" : "off"',
+    '[attr.data-edit]': 'game.edit() ? "on" : "off"',
+    '[style]': 'accent()',
+    '(document:keydown)': 'onKey($event)',
+  },
+  template: `
+    @if (hud) {
+      <fg-hud />
+    } @else if (game.screen() === 'library') {
+      <div class="win">
+        <div class="tb">
+          <div class="tb-l" [attr.inert]="modal() ? '' : null"><span class="traffic"></span>
+            <button class="ib back" aria-label="Back" [disabled]="!game.backStack().length" (click)="game.navigate('back')"><fg-icon name="chevron-right" /></button>
+            <button class="ib" aria-label="Forward" [disabled]="!game.forwardStack().length" (click)="game.navigate('forward')"><fg-icon name="chevron-right" /></button>
+          </div>
+          <div class="tb-c"><b>Saved games</b></div>
+          <div class="tb-r">
+            <button class="k-pill" type="button" [attr.inert]="modal() ? '' : null" (click)="command('palette')"><fg-icon name="search" />Search actions &amp; wiki<kbd>{{key}}K</kbd></button>
+            <button class="btn ghost" type="button" [attr.inert]="modal() ? '' : null" (click)="game.go('play')">Play as {{ game.def().short }}</button>
+            <fg-save-status [attr.inert]="modal() ? '' : null" />
+          </div>
+        </div>
+        <section fg-library [attr.inert]="modal() ? '' : null"></section>
+        @switch (game.overlay()?.kind) {
+          @case ('backups') { <fg-backups /> }
+        }
+        <fg-toasts [attr.inert]="modal() ? '' : null" />
+      </div>
+    } @else {
+      <div class="win">
+        <header fg-titlebar [attr.inert]="modal() ? '' : null"></header>
+        <div class="body">
+          <aside fg-sidebar [attr.inert]="!game.settings().sidebar || modal() ? '' : null"></aside>
+          <main class="center">
+            <div class="screen-host" [attr.inert]="modal() ? '' : null">
+              @for (revision of [game.boardRevision()]; track revision) {
+                <div class="board-host" [hidden]="game.screen() === 'wiki'">
+                  @switch (game.board()) {
+                    @case ('spells') { <div fg-spells></div> }
+                    @case ('checks') { <div fg-checks></div> }
+                    @case ('satchel') { <div fg-satchel></div> }
+                    @case ('companion') { <div fg-companion></div> }
+                    @case ('journal') { <div fg-journal></div> }
+                    @case ('sheet') { <div fg-sheet></div> }
+                    @default { <div fg-play></div> }
+                  }
+                </div>
+                @if (game.screen() === 'wiki') { <fg-wiki /> }
+              }
+            </div>
+            <!-- A physical roll a dialog is waiting on stays reachable. -->
+            <div fg-dice-tray [attr.inert]="modal() && !game.pendingPhysical() ? '' : null"></div>
+            @if (game.overlay()?.kind === 'attack') { <fg-attack /> }
+          </main>
+          @for (revision of [game.boardRevision()]; track revision) {
+            <aside fg-inspector [hidden]="game.screen() === 'wiki'" [attr.inert]="modal() ? '' : null"></aside>
+          }
+          <fg-toasts [attr.inert]="modal() ? '' : null" />
+          @switch (game.overlay()?.kind) {
+            @case ('palette') { <fg-palette /> }
+            @case ('rest') { <fg-rest /> }
+            @case ('time') { <fg-time /> }
+            @case ('condition') { <fg-condition /> }
+            @case ('backups') { <fg-backups /> }
+            @case ('effect') { <fg-effect /> }
+            @case ('cannon') { <fg-cannon /> }
+          }
+        </div>
+      </div>
+    }
+    <div class="sr" aria-live="polite" aria-atomic="true">{{ game.announcement() }}</div>
+    <datalist id="fg-party">@for (p of game.party(); track p) {<option [value]="p"></option>}</datalist>
+  `,
+})
+export class Root {
+  protected readonly game = inject(Game);
+  protected readonly key = MOD_KEY;
+  protected readonly hud = this.game.window === 'hud';
+
+  /** Per-character accent from its definition, so a third character needs no CSS. */
+  protected readonly accent = computed(() => {
+    const a = this.game.def().accent;
+    const dark = this.game.skin() === 'dark';
+    return { '--acc': dark ? a.dark : a.light, '--acc-ink': dark ? a.ink : '#ffffff' };
+  });
+
+  /** An overlay is open: everything behind it is inert, so Tab and clicks stay in the dialog. */
+  protected readonly modal = computed(() => !!this.game.overlay());
+
+  constructor() {
+    const off = this.game.native?.onMenuCommand(c => this.command(c));
+    inject(DestroyRef).onDestroy(() => off?.());
+    if (typeof document !== 'undefined') {
+      effect(() => {
+        const kind = this.game.overlay()?.kind ?? null;
+        untracked(() => this.dialogFocus(kind));
+      });
+      // The window title and a polite announcement say which screen you're on.
+      let first = true;
+      effect(() => {
+        const screen = this.game.screen();
+        const def = this.game.def();
+        const campaign = this.game.campaign();
+        untracked(() => {
+          const label = screen === 'library' ? 'Saved games' : SCREENS.find(s => s.id === screen)?.label(def) ?? 'Play';
+          document.title = this.hud ? `${def.short} · ${campaign} · HUD` : `${label} · ${def.short} · ${campaign} · Field Guide`;
+          if (!first && !this.hud) this.game.announce(`${label}`);
+          first = false;
+        });
+      });
+    }
+    for (const note of this.game.takeStartupNotes()) this.game.toast(note, 'good', false, 9000);
+  }
+
+  /** Native menu commands (Electron). ⌘Z arrives here even while a text field has focus. */
+  command(c: MenuCommand): void {
+    const g = this.game;
+    if (c === 'undo' || c === 'redo') {
+      if (typing()) { document.execCommand(c); return; }
+      if (c === 'undo') g.undo(); else g.redo();
+      return;
+    }
+    if (this.hud && c !== 'palette' && c !== 'hud') { g.native?.windows.focusMain(); return; }
+    const screen = GO[c];
+    if (screen) { g.go(screen); return; }
+    switch (c) {
+      case 'palette': this.onBoard(); g.open({ kind: 'palette' }); return;
+      case 'hud': g.toggleHud(); return;
+      case 'export': void g.exportToFile(); return;
+      case 'import': void g.importFromFile(); return;
+      case 'backups': g.open({ kind: 'backups' }); return;
+      case 'reveal-data': void g.native?.store.reveal(); return;
+      case 'toggle-edit': g.toggleEdit(); return;
+      case 'short-rest': g.go('play'); g.open({ kind: 'rest', rest: 'short' }); return;
+      case 'long-rest': g.go('play'); g.open({ kind: 'rest', rest: 'long' }); return;
+      case 'advance-time': this.onBoard(); g.open({ kind: 'time' }); return;
+    }
+  }
+
+  /** Who had focus when a dialog opened, to give it back when the dialog closes. */
+  private trigger: HTMLElement | null = null;
+  private openKind: string | null = null;
+
+  /** Focus into a dialog when it opens (its first field, else its main button), and back to the trigger when it closes. */
+  private dialogFocus(kind: string | null): void {
+    if (kind && !this.openKind) {
+      const a = document.activeElement;
+      this.trigger = a instanceof HTMLElement && a !== document.body ? a : null;
+    }
+    if (kind) {
+      setTimeout(() => {
+        const dlg = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+        if (!dlg || dlg.contains(document.activeElement)) return;
+        const pick = (sel: string) => dlg.querySelector<HTMLElement>(sel);
+        const target = pick('[autofocus]') ?? pick('input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])')
+          ?? pick('.btn.pri:not([disabled])') ?? pick('button:not([disabled])');
+        if (target) target.focus();
+        else { dlg.tabIndex = -1; dlg.focus(); }
+      });
+    } else if (this.openKind) {
+      const t = this.trigger;
+      this.trigger = null;
+      setTimeout(() => {
+        if (t?.isConnected && !t.closest('[inert]') && (document.activeElement === document.body || !document.activeElement)) t.focus();
+      });
+    }
+    this.openKind = kind;
+  }
+
+  /** The Library renders only its own overlays: leave it before opening one of the board's. */
+  private onBoard(): void {
+    if (this.game.screen() === 'library') this.game.go('play');
+  }
+
+  onKey(e: KeyboardEvent): void {
+    const g = this.game;
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+
+    if (mod && !e.altKey) {
+      if (!this.hud && !g.overlay() && !e.shiftKey) {
+        if (key === '[' || key === ']') {
+          e.preventDefault();
+          g.navigate(key === '[' ? 'back' : 'forward');
+          return;
+        }
+        if (key === 'f') {
+          e.preventDefault();
+          const input = document.querySelector<HTMLInputElement>(g.screen() === 'wiki' ? 'fg-wiki input' :
+            '.board-host input[type=search], .board-host input[aria-label="Filter spells"]');
+          if (input) { input.focus(); input.select(); }
+          else { this.onBoard(); g.open({ kind: 'palette' }); }
+          return;
+        }
+      }
+      // In Electron the menu accelerators handle these; the browser build needs them here.
+      if (g.native) return;
+      if (key === 'k') { e.preventDefault(); this.onBoard(); g.open({ kind: 'palette' }); return; }
+      if (key === 'z' && !typing()) { e.preventDefault(); if (e.shiftKey) g.redo(); else g.undo(); return; }
+      if (key === 'e' && !e.shiftKey) { e.preventDefault(); g.toggleEdit(); return; }
+      const screen = key === '8' ? 'library' : SCREENS.find(s => s.key === key)?.id;
+      if (screen && !e.shiftKey) { e.preventDefault(); g.go(screen); }
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      // A pending physical roll belongs to whatever opened it (often the hit sheet): cancel it first.
+      if (g.pendingPhysical()) { e.preventDefault(); g.cancelPhysical(); return; }
+      if (g.overlay()) { e.preventDefault(); g.close(); return; }
+      if (g.screen() === 'library' || g.screen() === 'wiki') {
+        e.preventDefault();
+        if (g.backStack().length) g.navigate('back'); else g.go('play');
+        return;
+      }
+      if (typing()) (document.activeElement as HTMLElement | null)?.blur();
+      return;
+    }
+
+    // Single-key shortcuts: never while typing or composing, never on a held key (it would flip a token back and forth),
+    // never with an overlay open, never in the HUD or the Library, and not at all when switched off.
+    if (e.repeat || e.isComposing || !g.settings().keys) return;
+    if (typing(e.target) || g.overlay() || e.altKey || mod || this.hud || g.screen() === 'library') return;
+    if (e.key === '-' || e.key === '+') { e.preventDefault(); g.open({ kind: 'palette', query: e.key === '-' ? '-' : '+' }); return; }
+    if (g.screen() !== 'play') return;
+    const c = g.combat();
+    switch (key) {
+      case 'a': if (c) { e.preventDefault(); g.toggleToken('action'); } return;
+      case 'b': if (c) { e.preventDefault(); g.toggleToken('bonus'); } return;
+      case 'r': if (c) { e.preventDefault(); g.toggleToken('reaction'); } return;
+      case 'm': { const el = document.getElementById('fg-move'); if (el) { e.preventDefault(); el.focus(); } return; }
+      case 'h': e.preventDefault(); g.open({ kind: 'attack' }); return;
+      case 'e': if (c?.turn) { e.preventDefault(); g.act({ type: 'endTurn' }); } return;
+      case 'n': if (c && !c.turn) { e.preventDefault(); g.act({ type: 'startTurn' }); } return;
+    }
+  }
+}

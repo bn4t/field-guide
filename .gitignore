@@ -1,0 +1,40 @@
+# Dependencies and generated files
+/node_modules/
+/.angular/
+/dist/
+/tmp/
+/out-tsc/
+/bazel-out/
+/electron-dist/
+/release/
+/public/wiki/
+/coverage/
+__screenshots__/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+Thumbs.db
+
+# Local development settings
+.idea/
+.vscode/
+.claude/
+.codex/
+.env
+.env.*
+*.local
+
+# Private games, exports and local source material
+/data/
+/backups/
+/saves/
+/redesign/
+/ux-audit/
+fg.*.json
+*.backup
+*.pdf
+*.zip
+*.tar.gz
+*.dmg
+*.app/
