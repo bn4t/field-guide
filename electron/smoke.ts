@@ -30,7 +30,10 @@ const MAIN_PROBE = `(async () => {
   out.location = fg.store.location;
   out.href = location.href;
   out.nodeGlobals = [typeof require, typeof process, typeof module].join(',');
-  out.stylesheetMedia = [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => l.media);
+  const stylesheets = [...document.querySelectorAll('link[rel=stylesheet]')];
+  out.stylesReady = stylesheets.length > 0 && stylesheets.every(
+    (link) => link.sheet && !link.sheet.disabled && (!link.media || matchMedia(link.media).matches)
+  );
   const events = [];
   window.__fieldGuideSmokeEvents = events;
   fg.store.onExternalChange((key, value) => events.push(['store', key, value]));
@@ -105,7 +108,7 @@ export async function runSmokeTest(ctx: SmokeContext): Promise<{ passed: number;
   check('renderer has no Node globals', m['nodeGlobals'] === 'undefined,undefined,undefined');
   if (ctx.expectAppProtocol) {
     check('main window served from app://field-guide/', String(m['href']).startsWith('app://field-guide/'));
-    check('critical-CSS stylesheet switched to media=all (CSP hash ok)', (m['stylesheetMedia'] as string[]).every((x) => x === 'all'));
+    check('bundled stylesheets loaded and active', m['stylesReady'] === true);
     check('bundled font served as font/woff2', m['fetches']?.font?.[0] === 200 && m['fetches'].font[1] === 'font/woff2');
     check('class icon served as SVG', m['fetches']?.art?.[0] === 200 && String(m['fetches'].art[1]).startsWith('image/svg+xml'));
     check('deep route falls back to index.html', m['fetches']?.deepRoute?.[0] === 200 && String(m['fetches'].deepRoute[1]).startsWith('text/html'));

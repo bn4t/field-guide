@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -42,21 +41,11 @@ export function mimeTypeFor(file: string): string {
   return MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 }
 
-/**
- * Angular's critical-CSS inlining (beasties) emits
- * `<link rel="stylesheet" media="print" onload="this.media='all'">`. That one inline
- * handler is allowed by hash (`'unsafe-hashes'`), nothing else inline may run.
- */
-export const STYLESHEET_ONLOAD_HANDLER = "this.media='all'";
-
-export function cspHash(source: string): string {
-  return `'sha256-${createHash('sha256').update(source, 'utf8').digest('base64')}'`;
-}
-
 export function buildContentSecurityPolicy(): string {
   return [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-hashes' ${cspHash(STYLESHEET_ONLOAD_HANDLER)}`,
+    // Keep Angular's inlineCritical disabled so the local stylesheet needs no inline script.
+    "script-src 'self'",
     // Angular injects component styles as <style> elements at runtime.
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",

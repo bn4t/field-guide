@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -89,11 +88,9 @@ describe('app:// protocol', () => {
     expect(await head.text()).toBe('');
   });
 
-  it('allows exactly the critical-CSS onload handler by hash', () => {
-    const hash = createHash('sha256').update("this.media='all'").digest('base64');
+  it('only allows scripts from the app itself', () => {
     const csp = buildContentSecurityPolicy();
-    expect(csp).toContain(`script-src 'self' 'unsafe-hashes' 'sha256-${hash}'`);
-    expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(csp.split('; ')).toContain("script-src 'self'");
     expect(csp).toContain("object-src 'none'");
   });
 });
