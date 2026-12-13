@@ -52,3 +52,15 @@ describe('offline wiki search', () => {
     expect((await search('ember flame')).count).toBe(0);
   });
 });
+
+describe('pinned pages', () => {
+  it('keeps editions separate and matches the original source even after IDs change', async () => {
+    const search = searchIndex();
+    const { article } = await search('beacon');
+    const pins = article!.variants.map(v => ({ ...v, id: v.id + 20 })).reverse();
+    expect((await search('', { pins })).hits.map(h => h.id)).toEqual([1, 0]);
+    expect((await search('wax', { pins, edition: 2014 })).hits.map(h => h.id)).toEqual([0]);
+    expect((await search('', { pins: [] })).count).toBe(0);
+    expect((await search('', { pins: [{ ...pins[0], source: 'missing' }] })).count).toBe(0);
+  });
+});

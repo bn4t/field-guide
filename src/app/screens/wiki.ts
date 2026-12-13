@@ -18,10 +18,13 @@ class WikiParts implements PipeTransform {
   styleUrl: './wiki.css',
   template: `
     <header>
-      <button class="btn" type="button" (click)="game.navigate('back')" title="Return to the previous screen (Esc)">← Back <kbd>esc</kbd></button>
+      <button class="btn" type="button" (click)="returnToBoard()" title="Return to the previous screen (Esc)">← Back <kbd>esc</kbd></button>
       <h2>Wiki</h2>
-      <label class="searchbox"><fg-icon name="search" /><input #search class="inp" type="search" placeholder="Find a spell, creature, item or rule…" aria-label="Search wiki"
+      <label class="searchbox"><fg-icon name="search" /><input #search class="inp" type="search" [placeholder]="wiki.pinnedOnly() ? 'Search pinned pages…' : 'Find a spell, creature, item or rule…'" aria-label="Search wiki"
         [value]="query()" (input)="filter(query, search.value)" (keydown.arrowdown)="move($event, 1)" (keydown.arrowup)="move($event, -1)"></label>
+      <button type="button" class="btn pins" [attr.aria-pressed]="wiki.pinnedOnly()" (click)="togglePins()">
+        <fg-icon name="pin" s />Pinned {{wiki.pins().length}}
+      </button>
       <a target="_blank" rel="noopener noreferrer" [href]="beyond()">D&amp;D Beyond ↗</a>
     </header>
     <div class="filters">
@@ -37,7 +40,7 @@ class WikiParts implements PipeTransform {
         <option value="0">General</option>
       </select>
       <select #kind class="inp" aria-label="Category" (change)="filter(category, kind.value)" [value]="category()">
-        <option value="">All except adventures</option>
+        <option value="">{{wiki.pinnedOnly() ? 'All categories' : 'All except adventures'}}</option>
         @for (c of categories(); track c) { <option [selected]="category() === c">{{c}}</option> }
       </select>
       <select #book class="inp" aria-label="Source" (change)="filter(source, book.value)" [value]="source()">
@@ -47,7 +50,12 @@ class WikiParts implements PipeTransform {
       <button class="link" type="button" (click)="reset()">Reset</button>
     </div>
     @if (error()) {
-      <p role="alert">The offline index couldn’t load. Run npm run wiki before building Field Guide.</p>
+      <div class="blank" role="alert">
+        <fg-icon name="book" /><h3>Offline wiki unavailable</h3>
+        <p>You can still search D&amp;D Beyond online or use the spellbook and character sheet.</p>
+        <p>To include the offline index, run <code>npm run wiki</code> before building Field Guide.</p>
+        <button class="btn" (click)="game.go('spells')">Open spellbook</button>
+      </div>
     } @else if (!categories().length) {
       <p role="status">Opening the offline wiki…</p>
     } @else {
@@ -60,12 +68,12 @@ class WikiParts implements PipeTransform {
           </div>
           <div #list class="list">
             @for (hit of hits(); track hit.id) {
-              <button type="button" [attr.aria-current]="article()?.topic === hit.topic" (click)="selectResult(hit)">
+              <button type="button" [attr.aria-current]="wiki.pinnedOnly() ? article()?.id === hit.id : article()?.topic === hit.topic" (click)="selectResult(hit)">
                 <b>{{hit.name}}</b>
                 <small>{{hit.kind}} · {{resultLabel(hit, edition())}}</small>
                 @if (hit.context) { <small class="path" [title]="hit.context">{{hit.context}}</small> }
               </button>
-            } @empty { @if (!busy()) { <p>No matches. Try fewer words or reset the filters.</p> } }
+            } @empty { @if (!busy()) { <p>{{wiki.pinnedOnly() ? 'No pinned results' : 'No matches'}}</p> } }
           </div>
         </div>
         <article #reader tabindex="0" aria-label="Wiki entry">
@@ -75,6 +83,9 @@ class WikiParts implements PipeTransform {
             }
             <div class="meta">
               <small>{{a.kind}} · {{a.edition ? a.edition + ' rules' : 'General'}} @if (a.page) { · p. {{a.page}} }</small>
+              <button class="btn pin" type="button" [attr.aria-pressed]="wiki.isPinned(a)" [disabled]="busy()"
+                [title]="wiki.isPinned(a) ? 'Remove this version from pinned pages' : 'Keep this version in Pinned and the command palette'"
+                (click)="wiki.togglePin(a)"><fg-icon name="pin" s />{{wiki.isPinned(a) ? 'Pinned' : 'Pin'}}</button>
               @if (a.variants.length > 1) {
                 <select class="inp" aria-label="Page version" title="Switch edition or source" #version (change)="choose(+version.value)">
                   @for (v of a.variants; track v.id) {
@@ -159,6 +170,22 @@ class WikiParts implements PipeTransform {
               <p>This work includes material taken from the System Reference Document 5.1 (“SRD 5.1”) by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.</p>
               <p>This work includes material from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.</p>
             </details>
+          } @else if (!busy()) {
+            <div class="blank">
+              @if (wiki.pinnedOnly() && !wiki.pins().length) {
+                <fg-icon name="pin" /><h3>Keep frequently used rules here</h3>
+                <p>Open a page and choose Pin to save that edition. Your pins also appear in the command palette.</p>
+                <button type="button" class="btn" (click)="reset()">Browse the wiki</button>
+              } @else {
+                <fg-icon name="search" /><h3>No matching pages</h3>
+                <p>Try fewer words or broaden your search.</p>
+                @if (category() || source() || edition() != null || wiki.pinnedOnly()) {
+                  <button type="button" class="btn" (click)="clearFilters()">Search all sources and editions</button>
+                } @else {
+                  <button type="button" class="btn" (click)="reset()">Clear search</button>
+                }
+              }
+            </div>
           }
         </article>
       </div>
@@ -167,7 +194,7 @@ class WikiParts implements PipeTransform {
 })
 export class WikiScreen {
   readonly game = inject(Game);
-  private readonly wiki = inject(Wiki);
+  readonly wiki = inject(Wiki);
   readonly query = this.wiki.query;
   readonly category = this.wiki.category;
   readonly source = this.wiki.source;
@@ -199,7 +226,7 @@ export class WikiScreen {
     inject(DestroyRef).onDestroy(() => this.cancel());
     effect(cleanup => {
       this.wiki.revision();
-      const request = { query: this.query(), category: this.category(), edition: this.edition(), source: this.source(), offset: this.offset() };
+      const request = { pins: this.wiki.pinnedOnly() ? this.wiki.pins() : undefined, query: this.query(), category: this.category(), edition: this.edition(), source: this.source(), offset: this.offset() };
       this.busy.set(true);
       this.cancel();
       const timer = setTimeout(() => {
@@ -244,6 +271,22 @@ export class WikiScreen {
     this.wiki.selected.set(null);
   }
 
+  returnToBoard(): void {
+    if (this.game.backStack().length) this.game.navigate('back');
+    else this.game.go('play');
+  }
+
+  clearFilters(): void {
+    this.wiki.open(this.query());
+    this.search().nativeElement.focus();
+  }
+
+  togglePins(): void {
+    if (this.wiki.pinnedOnly()) this.reset();
+    else this.wiki.showPins();
+    this.search().nativeElement.focus();
+  }
+
   reset(): void {
     this.wiki.open('');
     this.search().nativeElement.focus();
@@ -278,7 +321,7 @@ export class WikiScreen {
 
   move(event: Event, step: number): void {
     event.preventDefault();
-    const i = this.hits().findIndex(h => h.topic === this.article()?.topic) + step;
+    const i = this.hits().findIndex(h => this.wiki.pinnedOnly() ? h.id === this.article()?.id : h.topic === this.article()?.topic) + step;
     const hit = this.hits()[i];
     if (!hit) return;
     this.selectResult(hit);

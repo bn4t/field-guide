@@ -23,7 +23,7 @@ type Part = { text: string; mark: boolean };
     <div class="dlg pal" role="dialog" aria-modal="true" aria-label="Command palette">
       <div class="pal-in">
         <fg-icon name="search" />
-        <input #q id="pal-q" type="text" autocomplete="off" spellcheck="false" placeholder="Search the wiki, cast, roll, or type -12"
+        <input #q id="pal-q" type="text" autocomplete="off" spellcheck="false" [placeholder]="scope() === 'Wiki' ? 'Find a spell, creature, item or rule…' : scope() === 'Actions' ? 'Cast, roll or switch sessions…' : 'Search actions, sessions and wiki…'"
           aria-label="Command" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"
           [attr.aria-activedescendant]="selIndex() >= 0 ? 'pal-it-' + selIndex() : null"
           [value]="query()" (input)="onInput($event)" (keydown)="onKey($event)">
@@ -75,7 +75,12 @@ type Part = { text: string; mark: boolean };
             </div>
           </div>
         } @else {
-          <div class="pal-pv"><p class="hint">Type to search. Quick commands: <code>-12</code> damage, <code>+7</code> heal, <code>t8</code> temporary HP, <code>2d6+3</code> roll, <code>+1h</code> wait.</p></div>
+          <div class="pal-pv">
+          @if (scope() === 'Wiki') {
+            <p class="hint">Search any edition or pin pages in the wiki to keep them here.</p>
+            <button type="button" class="btn" (click)="openWiki()">Browse wiki →</button>
+          } @else { <p class="hint">Type to search. Quick commands: <code>-12</code> damage, <code>+7</code> heal, <code>t8</code> temporary HP, <code>2d6+3</code> roll, <code>+1h</code> wait.</p> }
+          </div>
         }
       </div>
       <div class="pal-foot">
@@ -141,8 +146,30 @@ export class Palette {
   });
   protected readonly pending = computed(() => !!this.lookup() && !this.wiki.error() && this.completed() !== this.lookup());
   private queued = false;
+
+  /** Immediate shortcuts need neither a query nor a loaded worker. */
+  private readonly shortcuts = computed((): Command[] => {
+    const pages = this.wiki.pins().filter(p => this.edition() == null || this.edition() === p.edition);
+    const pinned = pages.map((page, index): Command => ({
+      id: 'pin:' + index, group: 'Wiki', icon: 'pin', title: page.name, main: true,
+      detail: sourceLabel(page), eyebrow: 'Pinned · ' + page.kind, keywords: '', go: 'Open in Wiki',
+      rows: [['Edition', sourceLabel(page)], ...(page.context ? [['Section', page.context] as [string, string]] : [])],
+      run: () => { this.wiki.showPins(page); this.game.go('wiki'); },
+    }));
+    if (this.scope() === 'Wiki') return pinned;
+    const destinations = ['go:play', 'go:spells', 'go:wiki', 'go:journal', 'go:library']
+      .map(id => this.all().find(c => c.id === id)!)
+      .filter(c => c.id !== 'go:' + this.game.screen());
+    return [...pinned.slice(0, 4), ...destinations];
+  });
+
   protected readonly items = computed(() => {
     const actions = this.scope() === 'Wiki' ? [] : rank(this.all(), this.ctx(), this.query(), RECENT);
+    if (!this.query().trim() && this.game.window === 'main' && this.scope() !== 'Actions') {
+      const first = this.shortcuts();
+      const ids = new Set(first.map(c => c.id));
+      return [...first, ...actions.filter(c => !ids.has(c.id))];
+    }
     if (this.pending() || !this.lookup() || this.wiki.error()) return actions;
     const hits = this.matches();
     const pages = hits.map((hit): Command => ({
@@ -167,7 +194,7 @@ export class Palette {
     const out: Line[] = [];
     let group = '';
     this.items().forEach((cmd, index) => {
-      if (cmd.group !== group) { group = cmd.group; out.push({ key: `g:${index}:${group}`, header: group }); }
+      if (cmd.group !== group) { group = cmd.group; out.push({ key: `g:${index}:${group}`, header: cmd.id.startsWith('pin:') ? 'Pinned wiki pages' : group }); }
       out.push({ key: `c:${index}:${cmd.id}`, cmd, index });
     });
     return out;
@@ -190,6 +217,7 @@ export class Palette {
       if (!query || this.wiki.error()) {
         this.matches.set([]);
         this.completed.set('');
+        if (this.wiki.error()) this.finishQueued();
         return;
       }
       let cancel = () => {};
@@ -199,11 +227,7 @@ export class Palette {
           this.matches.set(results.hits);
           this.total.set(results.count);
           this.completed.set(query);
-          if (this.queued && this.game.overlay()?.kind === 'palette') {
-            this.queued = false;
-            const selected = this.selected();
-            if (selected?.group === 'Wiki') this.run(selected);
-          }
+          this.finishQueued();
         });
       }, 65);
       cleanup(() => { clearTimeout(timer); cancel(); });
@@ -215,6 +239,16 @@ export class Palette {
     });
   }
 
+  private finishQueued(): void {
+    if (!this.queued || this.game.overlay()?.kind !== 'palette') return;
+    this.queued = false;
+    const selected = this.selected();
+    // Never spend a resource or roll just because a delayed wiki search finished.
+    if (selected && (selected.group === 'Wiki' || selected.group === 'Go to' || selected.id.startsWith('session:resume:'))) {
+      this.run(selected);
+    }
+  }
+
   protected onInput(e: Event): void {
     this.queued = false;
     this.query.set((e.target as HTMLInputElement).value);
@@ -223,7 +257,10 @@ export class Palette {
   }
 
   private directAction(c: Command | null): boolean {
-    return !!c && (c.group === 'Quick' || c.title.toLowerCase().replace(/^roll /, '') === this.query().trim().toLowerCase());
+    if (!c) return false;
+    const q = this.query().trim().toLowerCase();
+    if (c.group === 'Session' && (q.includes('session') || c.id.startsWith('session:resume:') && c.title.toLowerCase().endsWith(' · ' + q))) return true;
+    return c.group === 'Quick' || c.title.toLowerCase().replace(/^roll /, '') === q;
   }
 
   protected onKey(e: KeyboardEvent): void {
@@ -263,7 +300,7 @@ export class Palette {
 
   protected run(c: Command | null): void {
     if (!c || c.disabled) return;
-    if (c.group !== 'Wiki') remember(RECENT, c.id);
+    if (c.group !== 'Wiki' && !c.id.startsWith('session:resume:')) remember(RECENT, c.id);
     this.game.close();
     c.run(this.game);
   }

@@ -27,6 +27,8 @@ export const SCREENS: { id: Screen; label: (d: CharacterDef) => string; icon: st
 
 export type Overlay =
   | { kind: 'palette'; query?: string }
+  | { kind: 'new-session' }
+  | { kind: 'end-session' }
   | { kind: 'attack' }
   | { kind: 'rest'; rest: 'short' | 'long' }
   | { kind: 'time' }
@@ -143,6 +145,23 @@ export class Game {
   readonly incapacitated = computed(() => incapacitated(this.state()));
   readonly now = computed(() => this.state().clock.now);
   readonly session = computed(() => currentSession(this.journal()));
+
+  /** Only decode archived boards when the session list or character changes. */
+  private readonly sessionList = computed(() => this.journal().sessions);
+  readonly savedSessions = computed(() => {
+    const id = this.activeId();
+    return [...this.sessionList()].reverse().flatMap(s => {
+      if (!s.endedReal) return [];
+      // A legacy ended session can still own the current board until its first switch.
+      const saved = this.kv.json<SessionSave>(K.session(id, s.n));
+      const legacy = this.sessionList().at(-1) === s && !this.sessionList().some(item => !item.endedReal);
+      const state = saved?.state ?? (legacy ? this.state() : null);
+      if (!state || state.id !== this.def().id || !Number.isFinite(state.hp)) return [];
+      const round = state.combat?.round;
+      const status = round == null ? '' : round ? ' · Round ' + round : ' · In combat';
+      return [{ n: s.n, title: s.title, detail: state.hp + ' HP' + status }];
+    });
+  });
 
   readonly toasts = signal<Toast[]>([]);
   /** Text for the shell's polite live region (screen changes and other things a screen reader should hear). */

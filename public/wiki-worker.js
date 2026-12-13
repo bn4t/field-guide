@@ -105,6 +105,21 @@ function matches(row, q, words) {
   return -1;
 }
 
+// Pins refer to the exact source, edition and chapter, independent of row order.
+// Each pinned version gets its own result, even for two editions of one topic.
+function pinnedRows(pins) {
+  const groups = new Map();
+  for (const pin of pins) {
+    if (!groups.has(pin.name)) groups.set(pin.name, []);
+  }
+  for (const row of rows) groups.get(row.name)?.push(row);
+  return pins.flatMap(pin => {
+    const row = groups.get(pin.name).find(r => r.source === pin.source && r.page === pin.page &&
+      r.kind === pin.kind && r.context === pin.context && r.edition === pin.edition);
+    return row ? [[row]] : [];
+  });
+}
+
 const ready = load().catch(() => { postMessage({ error: true }); return false; });
 onmessage = async ({ data }) => {
   if (await ready === false) return;
@@ -117,10 +132,10 @@ onmessage = async ({ data }) => {
   const words = terms(q);
   const relevance = q.length >= 3 ? bm25(words) : () => 0;
   const buckets = [[], [], [], [], []];
-  for (const variants of topics.values()) {
+  for (const variants of data.pins ? pinnedRows(data.pins) : topics.values()) {
     const first = variants[0];
     if (category && first.kind !== category) continue;
-    if (first.spoiler && category !== 'Adventures' && !(source && first.kind !== 'Adventures')) continue;
+    if (!data.pins && first.spoiler && category !== 'Adventures' && !(source && first.kind !== 'Adventures')) continue;
     let best = 5;
     let chosen;
     let weight = 0;
@@ -136,16 +151,16 @@ onmessage = async ({ data }) => {
         chosen = row;
       }
     }
-    if (chosen) buckets[!q && !category && !source && chosen.kind === 'Conditions' ? 0 : best].push(chosen);
+    if (chosen) buckets[!data.pins && !q && !category && !source && chosen.kind === 'Conditions' ? 0 : best].push(chosen);
   }
-  for (const bucket of buckets.slice(0,4)) {
+  for (const bucket of data.pins ? [] : buckets.slice(0,4)) {
     bucket.sort((a,b) => (q ? rank(a) - rank(b) : 0) || collator.compare(a.title,b.title));
   }
   buckets[4].sort((a,b) => relevance(b.id) - relevance(a.id));
   const ordered = buckets.flat();
   const hits = ordered.slice(offset, offset + (data.palette ? 5 : 50)).map(row => {
     const hit = summary(row);
-    hit.editions = [...new Set(topics.get(row.topic).filter(v => !source || v.source === source).map(v => v.edition))];
+    hit.editions = data.pins ? [row.edition] : [...new Set(topics.get(row.topic).filter(v => !source || v.source === source).map(v => v.edition))];
     if (data.palette) {
       hit.titleMatch = words.every(word => row.title.includes(word));
       const text = row.blocks.map(plain).join('\n');

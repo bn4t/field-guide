@@ -34,8 +34,7 @@ export interface CommandHost {
   setSettings(p: Partial<Settings>): void;
   toggleEdit(): void;
   toggleHud(): void;
-  startSession(title?: string): void;
-  endSession(): void;
+  selectSession(n: number): void;
   undo(): void;
   redo(): void;
   exportToFile(): Promise<void>;
@@ -83,13 +82,14 @@ export interface CommandContext {
   canRedo?: boolean;
   undoLabel?: string | null;
   journal?: Journal;
+  savedSessions?: ReturnType<Game['savedSessions']>;
 }
 
 /** Snapshot the Game's signals into a context (call inside a computed to track them). */
 export function contextOf(g: Game): CommandContext {
   return {
     def: g.def(), state: g.state(), settings: g.settings(), edit: g.edit(), session: g.session(), rollMode: g.rollMode(),
-    hudOpen: g.hudOpen(), desktop: !!g.native, canUndo: g.canUndo(), canRedo: g.canRedo(), undoLabel: g.undoLabel(), journal: g.journal(),
+    hudOpen: g.hudOpen(), desktop: !!g.native, canUndo: g.canUndo(), canRedo: g.canRedo(), undoLabel: g.undoLabel(), journal: g.journal(), savedSessions: g.savedSessions(),
   };
 }
 
@@ -1055,20 +1055,29 @@ function settings(x: X): Command[] {
 function session(x: X): Command[] {
   const out: Command[] = [];
   const cur = x.session;
+  for (const s of x.savedSessions ?? []) {
+    out.push(mk({
+      id: 'session:resume:' + s.n, group: 'Session', icon: 'play', main: true,
+      title: 'Resume session ' + s.n + (s.title ? ' · ' + s.title : ''),
+      detail: s.detail, eyebrow: 'Saved session', go: 'Resume', keywords: 'switch load continue saved game',
+      rows: [['Saved stats', s.detail], ...(cur ? [['Save first', 'Session ' + cur.n] as Row] : [])],
+      run: g => g.selectSession(s.n),
+    }));
+  }
   if (cur) {
     out.push(mk({
       id: 'session:end', group: 'Session', icon: 'check', title: `End session ${cur.n}`, detail: cur.title || 'Current session', eyebrow: 'Session', go: 'End session',
       rows: [['Effect', 'Saves this session and prepares a fresh board']], keywords: 'session end stop finish close game night',
-      run: g => g.endSession(),
+      main: true, run: g => g.open({ kind: 'end-session' }),
     }));
     out.push(mk({
       id: 'session:new', group: 'Session', icon: 'plus', title: 'Start a new session', detail: `Saves session ${cur.n} · fresh stats`, eyebrow: 'Session', go: 'Start',
-      keywords: 'session new start begin next game night', run: g => g.startSession(),
+      keywords: 'session new start begin next game night', main: true, run: g => g.open({ kind: 'new-session' }),
     }));
   } else {
     out.push(mk({
       id: 'session:start', group: 'Session', icon: 'play', title: 'Start a session', detail: 'Start with fresh stats', eyebrow: 'Session', go: 'Start',
-      keywords: 'session start begin new game night', run: g => g.startSession(),
+      keywords: 'session start begin new game night', main: true, run: g => g.open({ kind: 'new-session' }),
     }));
   }
   const j = x.journal;

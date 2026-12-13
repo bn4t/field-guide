@@ -17,6 +17,7 @@ import { SheetScreen } from '../screens/sheet';
 import { WikiScreen } from '../screens/wiki';
 import { LibraryScreen } from '../screens/library';
 import { AttackSheet } from '../overlays/attack';
+import { SessionDialog } from '../overlays/session';
 import { Palette } from '../overlays/palette';
 import { RestDialog } from '../overlays/rest';
 import { TimeDialog } from '../overlays/time';
@@ -37,7 +38,7 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
   imports: [
     Icon, Titlebar, SaveStatus, Sidebar, Inspector, DiceTray, Toasts,
     PlayScreen, SpellsScreen, ChecksScreen, SatchelScreen, CompanionScreen, JournalScreen, SheetScreen, LibraryScreen, WikiScreen,
-    AttackSheet, Palette, RestDialog, TimeDialog, ConditionDialog, BackupsDialog, EffectDialog, CannonDialog, Hud,
+    AttackSheet, Palette, SessionDialog, RestDialog, TimeDialog, ConditionDialog, BackupsDialog, EffectDialog, CannonDialog, Hud,
   ],
   host: {
     class: 'app',
@@ -104,6 +105,8 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
           }
           <fg-toasts [attr.inert]="modal() ? '' : null" />
           @switch (game.overlay()?.kind) {
+            @case ('new-session') { <fg-session-dialog /> }
+            @case ('end-session') { <fg-session-dialog /> }
             @case ('palette') { <fg-palette /> }
             @case ('rest') { <fg-rest /> }
             @case ('time') { <fg-time /> }

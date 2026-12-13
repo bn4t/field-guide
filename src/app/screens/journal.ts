@@ -40,27 +40,15 @@ const PAGE = 300;
         <button class="btn pri" type="button" (click)="game.go('play')"><fg-icon name="play" s />Back to play</button>
       </div>
     </div>
-    @if (starting()) {
-      <form class="jr-session" (submit)="$event.preventDefault(); start(name.value)" (keydown.escape)="starting.set(false)">
-        <div>
-          <b>New session in {{ game.campaign() }}</b>
-          <p>@if (game.session(); as cur) { Session {{ cur.n }} will be saved. } Start with full HP, unused slots, starting gear and blank notes.</p>
-        </div>
-        <input #name class="inp" maxlength="120" placeholder="Session name (optional)" aria-label="New session name">
-        <button class="btn" type="button" (click)="starting.set(false)">Cancel</button>
-        <button class="btn pri" type="submit">Start fresh</button>
-      </form>
-    } @else {
-      <div class="jr-session">
-        @if (game.session(); as cur) {
-          <div><b>Live · Session {{ cur.n }}{{ cur.title ? ' · ' + cur.title : '' }}</b><p>{{ length(cur) }} at the table</p></div>
-          <button class="btn" type="button" (click)="game.endSession()"><fg-icon name="check" s />End session {{ cur.n }}</button>
-        } @else {
-          <div><b>No active session</b><p>Resume a saved session below or start fresh.</p></div>
-        }
-        <button class="btn" type="button" (click)="starting.set(true)"><fg-icon name="plus" s />New session</button>
-      </div>
-    }
+    <div class="jr-session">
+      @if (game.session(); as cur) {
+        <div><b>Live · Session {{ cur.n }}{{ cur.title ? ' · ' + cur.title : '' }}</b><p>{{ length(cur) }} at the table</p></div>
+        <button class="btn" type="button" (click)="game.open({ kind: 'end-session' })"><fg-icon name="check" s />End session {{ cur.n }}</button>
+      } @else {
+        <div><b>No active session</b><p>Resume a saved session below or start fresh.</p></div>
+      }
+      <button class="btn" type="button" (click)="game.open({ kind: 'new-session' })"><fg-icon name="plus" s />New session</button>
+    </div>
 
     @if (!sessions().length && !game.journal().entries.length) {
       <div class="empty jr-empty">
@@ -176,10 +164,6 @@ export class JournalScreen {
   private readonly tick = signal(Date.now());
 
   constructor() {
-    effect(() => {
-      const input = this.name();
-      if (input) queueMicrotask(() => input.nativeElement.focus());
-    });
     const focus = journalFocus();
     if (focus !== null) { this.picked.set(focus); journalFocus.set(null); }
     const t = setInterval(() => this.tick.set(Date.now()), 30_000);
@@ -259,16 +243,6 @@ export class JournalScreen {
   protected pick(n: number | 'all'): void { this.picked.set(n); this.clearFilters(); this.renaming.set(false); }
   protected setFilter(id: string): void { this.filter.set(id); this.resetList(); }
   protected search(e: Event): void { this.text.set((e.target as HTMLInputElement).value); this.resetList(); }
-
-  protected readonly starting = signal(false);
-  private readonly name = viewChild<ElementRef<HTMLInputElement>>('name');
-
-  protected start(title: string): void {
-    this.game.startSession(title);
-    this.starting.set(false);
-    this.pick(this.game.session()!.n);
-    this.game.go('play');
-  }
 
   protected commit(e: Event): void {
     const s = this.session();

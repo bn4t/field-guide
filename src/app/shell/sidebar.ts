@@ -16,13 +16,21 @@ import { Icon, MOD_KEY, ago } from '../ui/ui';
       <fg-icon name="chevron-right" />
     </button>
     <div class="session-picker">
-      <div><label for="fg-session">Session</label>
-        <button class="link" type="button" title="Save this session and start with fresh stats" (click)="newSession()">+ New session</button>
+      <div><label for="fg-session">Session{{ game.session()?.title ? ' ' + game.session()!.n : '' }}</label>
+        <button class="link" type="button" title="Save this session and start with fresh stats" (click)="game.open({ kind: 'new-session' })">+ New session</button>
       </div>
-      <select class="inp" [disabled]="!sessions().length" id="fg-session" aria-label="Switch session" (change)="game.selectSession(+$any($event.target).value)">
-        @if (!game.session()) { <option selected disabled value="">{{ sessions().length ? 'Choose a session' : 'No sessions yet' }}</option> }
-        @for (s of sessions(); track s.n) {
-          <option [value]="s.n" [selected]="s.n === game.session()?.n">Session {{ s.n }}{{ s.title ? ' · ' + s.title : '' }}</option>
+      <select class="inp" [disabled]="!game.session() && !game.savedSessions().length" [title]="game.session()?.title || 'Switch session'" id="fg-session" aria-label="Switch session" (change)="game.selectSession(+$any($event.target).value)">
+        @if (game.session(); as active) {
+          <option selected [value]="active.n">{{active.title || 'Session ' + active.n}}</option>
+        } @else {
+          <option selected disabled value="">{{ game.savedSessions().length ? 'Resume a session…' : 'No sessions yet' }}</option>
+        }
+        @if (game.savedSessions().length) {
+          <optgroup label="Resume with saved stats">
+            @for (s of game.savedSessions(); track s.n) {
+              <option [value]="s.n">Session {{ s.n }}{{ s.title ? ' · ' + s.title : '' }} · {{ s.detail }}</option>
+            }
+          </optgroup>
         }
       </select>
     </div>
@@ -68,13 +76,6 @@ export class Sidebar {
   protected readonly key = MOD_KEY;
   protected readonly def = this.game.def;
   protected readonly campaign = this.game.campaign;
-
-  protected readonly sessions = computed(() => this.game.journal().sessions.filter(s => this.game.canResume(s.n)));
-
-  protected newSession(): void {
-    this.game.startSession();
-    this.game.go('play');
-  }
 
   /** Ticks every 30 s so the session length stays current. */
   private readonly tick = signal(Date.now());
