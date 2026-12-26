@@ -13,7 +13,7 @@ import { Icon, FocusOnRender } from '../ui/ui';
   host: { class: 'content sh' },
   template: `
     <header class="sh-ban">
-      @if (def().banner; as b) { <img [src]="b.src" [alt]="b.alt"> }
+      <img [src]="def().banner?.src ?? 'art/valley.webp'" [alt]="def().banner?.alt ?? ''">
       <div class="sh-id">
         <span class="sh-av">@if (def().portrait; as p) {<img [src]="p.src" alt="">}</span>
         <div>

@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, comp
 import { Icon } from '../../ui/ui';
 import { Opt, OptBtn } from './options';
 
+const TOOL_ICONS: Record<string, string> = { spell: 'wand', cannon: 'cog', ammo: 'target', flash: 'bolt', tinker: 'sparkle', attack: 'swords', offhand: 'swords' };
+
 /** A grid of option cards (`.opts .opt`). Keeps what the player typed per card. */
 @Component({
   selector: 'fg-opt-cards',
@@ -12,7 +14,7 @@ import { Opt, OptBtn } from './options';
     <div class="opts" [hidden]="!opts().length && !empty()">
       @for (o of opts(); track o.key; let i = $index) {
         <article class="opt" [class.with-result]="!!o.result" [class.top]="i === 0 && top() && !o.off" [class.off]="!!o.off && !o.resolving" [class.resolving]="o.resolving">
-          <div class="opt-h"><b>{{ o.title }}</b><span class="tag" [class.acc]="o.tone === 'acc'" [class.react]="o.tone === 'react'">{{ o.tag }}</span>
+          <div class="opt-h"><span class="kit-icon"><fg-icon [name]="iconFor(o)" /></span><b>{{ o.title }}</b><span class="tag" [class.acc]="o.tone === 'acc'" [class.react]="o.tone === 'react'">{{ o.tag }}</span>
             @if (o.done; as done) { <button class="link opt-done" [class.finish]="o.result?.damage || o.result?.hit?.d20 === 1" type="button" [attr.aria-label]="'Done with ' + o.title" (click)="done()"><fg-icon name="check" s />Done</button> }
           </div>
           @if (o.result; as result) {
@@ -86,6 +88,10 @@ export class OptCards {
     afterRenderEffect(() => {
       if (this.resolving()) host.nativeElement.querySelector('.resolving')?.scrollIntoView?.({ block: 'nearest' });
     });
+  }
+
+  protected iconFor(opt: Opt): string {
+    return TOOL_ICONS[opt.key.split(':')[0]] ?? opt.btns[0]?.icon ?? 'sparkle';
   }
 
   protected setText(key: string, e: Event): void {

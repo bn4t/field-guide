@@ -111,7 +111,7 @@ async function explore(main: WebContents, hud: WebContents): Promise<boolean> {
   await click(main, '.skill-strip button[aria-label*="Investigation"]');
   await ready(main, '.skill-total', 'Investigation');
   const focused = await main.executeJavaScript(`(() => {
-    document.querySelector('.timeline button').focus();
+    document.querySelector('.table-actions button').focus();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
     return document.activeElement.matches('.notes-dlg textarea');
   })()`);
@@ -159,7 +159,7 @@ async function playTurn(main: WebContents, hud: WebContents): Promise<boolean> {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   }`);
-  await ready(main, '.hp-big', '55');
+  await ready(main, '.hp-big, .status-toggle', '55');
   await faces('1 2 3 4 5 6');
   await ready(hud, '.hud-roll-toast', '21');
   await ready(main, '.strike-roll.damage strong', '21');

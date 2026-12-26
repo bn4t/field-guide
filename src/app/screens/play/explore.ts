@@ -19,50 +19,78 @@ import { probe, timeChanges } from './probe';
   host: { style: 'display: contents' },
   template: `
     <div fg-play-death></div>
-    <div class="scene" [class.plain]="!def().banner">
-      @if (def().banner; as b) { <img [src]="b.src" [alt]="b.alt"> }
-      <div class="cap" [title]="caption()">
-        <div class="tags">
-          <span title="Game time"><fg-icon name="clock" s />{{ clock() }}</span>
-          @if (restTag(); as r) { <span [title]="r.title">{{ r.text }}</span> }
-        </div>
-        <h2>{{ def().name }}</h2><p>{{ caption() }}</p>
+    <header class="board-heading">
+      <h1>Play board</h1>
+      <span class="explore-state" [class.down]="game.down()"><i></i>{{ activity() }}</span>
+      <span class="board-clock"><fg-icon name="clock" s />{{ clock() }}</span>
+    </header>
+    <section class="character-cover" aria-label="Current character">
+      <img class="cover-art" [src]="def().banner?.src ?? 'art/valley.webp'" [alt]="def().banner?.alt ?? ''">
+      <div class="cover-copy">
+        <span class="cover-meta">Level {{ def().level }} <i></i> {{ def().race }}</span>
+        <h2>{{ def().name }}</h2>
+        <p>{{ def().subclass }} · {{ def().background }}</p>
+        <button type="button" (click)="game.go('sheet')">View character sheet<fg-icon name="arrow" s /></button>
       </div>
-    </div>
+      <span class="cover-compass" aria-hidden="true"><fg-icon name="compass" /></span>
+    </section>
 
-    <div class="timeline" role="group" aria-label="Time and rest">
-      @if (s().rest) {
-        <button class="btn" type="button" (click)="game.open({ kind: 'rest', rest: 'short' })"><fg-icon name="dice" s />Hit Dice <span class="x">{{ s().hitDice }}</span></button>
-      } @else {
-        <button class="btn" type="button" (click)="game.open({ kind: 'rest', rest: 'short' })"><fg-icon name="moon" s />Short rest</button>
-      }
-      <button class="btn" type="button" (click)="game.open({ kind: 'rest', rest: 'long' })">Long rest</button>
-      @for (step of skips(); track step.minutes) {
-        <button class="btn" type="button" [class.time-warn]="step.warning" [title]="step.title" (click)="advance(step.minutes, step.warning)">
-          +{{ step.minutes }} min@if (step.warning) {<fg-icon name="warn" s />}
-        </button>
-      }
-      <button class="btn" type="button" (click)="game.open({ kind: 'time' })"><fg-icon name="clock" s /><span class="tl-full">Advance time…</span><span class="tl-short">Time…</span></button>
-      <span class="tl-start">
-        <button class="chk" type="button" [attr.aria-pressed]="surprised()" title="The DM says you’re surprised: no moves or actions on your first turn" (click)="surprised.set(!surprised())"><i>@if (surprised()) {<fg-icon name="check" s />}</i>Surprised</button>
-        <button class="btn pri" type="button" (click)="startCombat()"><fg-icon name="swords" s />Start combat</button>
-      </span>
-    </div>
+    <section class="table-section" aria-labelledby="fg-table-title">
+      <h2 id="fg-table-title" class="section-title">Table actions</h2>
+      <div class="table-actions">
+        <div class="table-card combat-action">
+          <button class="table-primary" type="button" (click)="startCombat()">
+            <span class="action-icon"><fg-icon name="swords" /></span><b>Start combat</b><fg-icon name="chevron-right" s />
+          </button>
+          <button class="table-secondary surprise" type="button" [attr.aria-pressed]="surprised()" title="No movement or actions on your first turn" (click)="surprised.set(!surprised())">
+            <span>@if (surprised()) { <fg-icon name="check" s /> }</span>Surprised
+          </button>
+        </div>
+        <div class="table-card rest-action">
+          <button class="table-primary" type="button" (click)="game.open({ kind: 'rest', rest: 'short' })">
+            <span class="action-icon"><fg-icon name="moon" /></span><b>{{ s().rest ? 'Manage rest' : 'Take a rest' }}</b><fg-icon name="chevron-right" s />
+          </button>
+          <div class="table-links">
+            @if (s().rest) { <button type="button" (click)="game.open({ kind: 'rest', rest: 'short' })">Hit Dice ({{ s().hitDice }})</button> }
+            @else { <button type="button" (click)="game.open({ kind: 'rest', rest: 'short' })">Short rest</button> }
+            <i></i><button type="button" [title]="restAvailability()" (click)="game.open({ kind: 'rest', rest: 'long' })">Long rest</button>
+          </div>
+        </div>
+        <div class="table-card time-action">
+          <button class="table-primary" type="button" (click)="game.open({ kind: 'time' })">
+            <span class="action-icon"><fg-icon name="clock" /></span><b>Advance time</b><fg-icon name="chevron-right" s />
+          </button>
+          <div class="table-links">
+            @for (step of skips(); track step.minutes; let first = $first) {
+              @if (!first) { <i></i> }
+              <button type="button" [class.time-warn]="step.warning" [title]="step.title" (click)="advance(step.minutes, step.warning)">+{{ step.minutes }} min@if (step.warning) { <fg-icon name="warn" s /> }</button>
+            }
+          </div>
+        </div>
+      </div>
+    </section>
 
     <fg-hit-dice />
     @if (active()) {
-      <div fg-play-fx [limit]="3" role="group" aria-label="Active effects"></div>
+      <section class="kit-section" aria-labelledby="fg-effects-title">
+        <div class="section-row"><h2 class="section-title" id="fg-effects-title">Active effects</h2>
+          <button class="text-action" type="button" (click)="game.open({ kind: 'effect' })"><fg-icon name="plus" s />Track effect</button>
+        </div>
+        <div fg-play-fx [limit]="4"></div>
+      </section>
     }
     @if (!game.down() && !s().rest) { <fg-quick-checks /> }
 
-    <div class="sl">{{ def().className }} tools
-      <span class="sl-r">
-        <button type="button" (click)="game.open({ kind: 'effect' })">+ Track an effect</button>
-        @if (opts().length > 4) { <button type="button" [attr.aria-expanded]="all()" (click)="all.set(!all())">{{ all() ? 'Show top four' : 'Show all ' + opts().length }}</button> }
-      </span>
-    </div>
-    <fg-opt-cards [opts]="shown()" empty="No class tools to use right now." />
-
+    <section class="kit-section" aria-labelledby="fg-kit-title">
+      <div class="section-row">
+        <h2 class="section-title" id="fg-kit-title">{{ def().className }} toolkit</h2>
+        <div class="section-tools">
+        @if (!active()) { <button class="text-action" type="button" (click)="game.open({ kind: 'effect' })"><fg-icon name="plus" s />Track effect</button> }
+        @if (opts().length > 4) { <button type="button" class="text-action" [attr.aria-expanded]="all()" (click)="all.set(!all())">{{ all() ? 'Show top four' : 'View all ' + opts().length }}<fg-icon [name]="all() ? 'collapse' : 'arrow'" s /></button> }
+        </div>
+      </div>
+      <fg-opt-cards [opts]="shown()" [top]="false" empty="No class tools to use right now." />
+    </section>
   `,
 })
 export class ExploreBoard {
@@ -77,24 +105,21 @@ export class ExploreBoard {
   }));
   protected readonly shown = computed(() => this.all() ? sortAll(this.opts()) : pickTop(this.opts(), 4, false));
 
-  protected readonly caption = computed(() => {
-    const d = this.def();
-    const campaign = this.game.campaign();
-    return `Level ${d.level} · ${d.subclass.replace(/^College of (the )?/, '')} ${d.className} · ${campaign}`;
+  protected readonly activity = computed(() => {
+    if (this.game.dead()) return 'Dead';
+    if (this.game.dying()) return 'Death saves';
+    if (this.game.down()) return 'Stable';
+    return this.s().rest ? 'Resting' : 'Exploring';
   });
   protected readonly clock = computed(() => formatClock(this.game.now()));
 
   /** When the next long rest can start, as the engine's 24-hour rule sees it. */
-  protected readonly restTag = computed<{ text: string; title: string } | null>(() => {
+  protected readonly restAvailability = computed(() => {
     const s = this.s();
-    if (s.rest) return { text: 'Short rest open', title: 'Spend Hit Dice, then finish the rest' };
-    const p = probe(this.def(), s, { type: 'longRest' });
-    if (p.ok) return { text: 'Long rest available', title: 'Eight hours, at least six asleep' };
-    if (p.code === 'long-rest-too-soon') {
-      return { text: `Long rest in ${formatDuration(longRestIn(s))}`, title: p.error ?? '' };
-    }
-    if (p.code === 'long-rest-no-hp') return { text: 'Long rest needs 1 HP', title: p.error ?? '' };
-    return null;
+    const result = probe(this.def(), s, { type: 'longRest' });
+    if (result.ok) return 'Long rest available · 8 hours';
+    if (result.code === 'long-rest-too-soon') return `Long rest in ${formatDuration(longRestIn(s))}`;
+    return result.error ?? 'Long rest unavailable';
   });
 
   protected readonly active = computed(() => {

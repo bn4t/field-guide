@@ -1,9 +1,13 @@
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
 import { sessionSeconds } from '../../engine/journal';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { DestroyRef } from '@angular/core';
+import { Game, SCREENS, Screen } from '../game/game';
 import { Toasts } from './toasts';
-import { Game, SCREENS } from '../game/game';
-import { Icon, MOD_KEY, ago } from '../ui/ui';
+import { Icon, MOD_KEY } from '../ui/ui';
+
+const GROUPS = [
+  { name: 'Adventure', ids: ['play', 'journal', 'sheet'] },
+  { name: 'Reference', ids: ['spells', 'checks', 'satchel', 'companion', 'wiki'] },
+].map(group => ({ name: group.name, pages: group.ids.map(id => SCREENS.find(page => page.id === id)!) }));
 
 @Component({
   selector: '[fg-sidebar]',
@@ -11,110 +15,80 @@ import { Icon, MOD_KEY, ago } from '../ui/ui';
   imports: [Icon, Toasts],
   host: { class: 'side' },
   template: `
-    <button class="who" type="button" [title]="def().name + ' · ' + campaign() + ' — Switch game'" (click)="game.go('library')">
-      <span class="pc-av"><img [src]="def().portrait?.src ?? ''" alt=""></span>
-      <span class="pc-body"><b>{{ def().short }}</b><span>{{ campaign() }}</span></span>
-      <fg-icon name="chevron-right" />
+    <button class="who" type="button" title="Switch saved game" (click)="go('library')">
+      <span class="pc-av">@if (def().portrait; as p) { <img [src]="p.src" alt=""> } @else { <fg-icon name="user" /> }</span>
+      <span class="pc-body"><b>{{ def().short }}</b><span>Level {{ def().level }} · {{ def().subclass }}</span></span>
+      <fg-icon name="chev" s />
     </button>
-    <div class="session-picker">
-      <div><label for="fg-session">Session{{ game.session()?.title ? ' ' + game.session()!.n : '' }}</label>
-        <button class="link" type="button" title="Save this session and start with fresh stats" (click)="game.open({ kind: 'new-session' })">+ New session</button>
-      </div>
-      <select class="inp" [disabled]="!game.session() && !game.savedSessions().length" [title]="game.session()?.title || 'Switch session'" id="fg-session" aria-label="Switch session" (change)="game.selectSession(+$any($event.target).value)">
-        @if (game.session(); as active) {
-          <option selected [value]="active.n">{{active.title || 'Session ' + active.n}}</option>
-        } @else {
-          <option selected disabled value="">{{ game.savedSessions().length ? 'Resume a session…' : 'No sessions yet' }}</option>
+    <nav class="nav" aria-label="Screens">
+      @for (group of groups; track group.name) {
+        <h2 class="nav-label">{{ group.name }}</h2>
+        @for (s of group.pages; track s.id) {
+          <button type="button" [attr.aria-current]="game.screen() === s.id ? 'page' : null" [title]="s.label(def()) + ' (' + key + s.key + ')'" (click)="go(s.id)">
+            <fg-icon [name]="s.id === 'companion' && !def().cannon ? 'music' : s.icon" />{{ s.label(def()) }}
+            @if (game.screen() === s.id) { <span class="nav-active-dot"></span> }
+          </button>
         }
-        @if (game.savedSessions().length) {
-          <optgroup label="Resume with saved stats">
+      }
+    </nav>
+    <details class="side-shortcuts">
+      <summary><fg-icon name="bolt" />Table shortcuts<fg-icon name="chevron-down" s /></summary>
+      <div class="side-tools" role="group" aria-label="Quick access">
+        <button type="button" (click)="game.open({ kind: 'notes' })" aria-label="Notes"><fg-icon name="scroll" s />Notes@if (game.settings().keys) { <kbd>J</kbd> }</button>
+        <button type="button" (click)="game.open({ kind: 'attack' })"><fg-icon name="shield" s />I’m hit</button>
+        <button type="button" (click)="game.open({ kind: 'condition' })"><fg-icon name="warn" s />Conditions</button>
+        <button type="button" (click)="game.open({ kind: 'effect' })"><fg-icon name="sparkle" s />Effects</button>
+        <button type="button" (click)="game.open({ kind: 'rest', rest: 'short' })"><fg-icon name="moon" s />Rest</button>
+        <button type="button" (click)="game.open({ kind: 'time' })"><fg-icon name="clock" s />Time</button>
+      </div>
+    </details>
+    @if (showToasts()) { <fg-toasts /> }
+    <div class="session-picker">
+      <div><span class="nav-label">Session</span>
+        <button class="link" type="button" (click)="game.open({ kind: 'new-session' })"><fg-icon name="plus" s />New</button>
+      </div>
+      @if (game.session() || game.savedSessions().length) {
+        <select class="inp" id="fg-session" aria-label="Switch session" (change)="game.selectSession(+$any($event.target).value); navigated.emit()">
+          @if (game.session(); as active) { <option selected [value]="active.n">{{ active.title || 'Session ' + active.n }}</option> }
+          @else { <option selected disabled value="">Resume a session…</option> }
+          @if (game.savedSessions().length) { <optgroup label="Resume with saved stats">
             @for (s of game.savedSessions(); track s.n) {
               <option [value]="s.n">Session {{ s.n }}{{ s.title ? ' · ' + s.title : '' }} · {{ s.detail }}</option>
             }
-          </optgroup>
-        }
-      </select>
+          </optgroup> }
+        </select>
+        @if (game.session()) { <small><i></i>In session · {{ length() }}</small> }
+      } @else { <p>Your first action starts a session.</p> }
     </div>
-    <nav class="nav" aria-label="Screens">
-      @for (s of screens; track s.id) {
-        @if (s.id === 'journal') { <div class="nav-rule"></div> }
-        <button type="button" [attr.aria-current]="game.screen() === s.id" (click)="game.go(s.id)">
-          <fg-icon [name]="s.id === 'companion' && !def().cannon ? 'music' : s.icon" />{{ s.id === 'play' && game.combat() ? (game.combat()!.round ? 'Combat · Round ' + game.combat()!.round : game.combat()!.initiative === null ? 'Roll initiative' : 'Combat · waiting') : s.label(def()) }}<kbd>{{ key }}{{ s.key }}</kbd>
-        </button>
-      }
-      <div class="nav-rule"></div>
-      <button type="button" (click)="game.go('library')"><fg-icon name="folder" />Saved games<kbd>{{ key }}8</kbd></button>
-      <button type="button" (click)="game.go('library', 'fg-ally')"><fg-icon name="cog" />Party &amp; settings</button>
+    <nav class="nav side-bottom" aria-label="Game management">
+      <button type="button" [attr.aria-current]="game.screen() === 'library' ? 'page' : null" (click)="go('library')"><fg-icon name="folder" />Saved games</button>
+      <button type="button" (click)="go('library', 'fg-ally')"><fg-icon name="sliders" />Party &amp; settings</button>
     </nav>
-    <div class="side-tools" role="group" aria-label="Quick access">
-      <button type="button" (click)="game.open({ kind: 'notes' })" aria-label="Notes"><fg-icon name="scroll" s />Notes@if (game.settings().keys) {<kbd>J</kbd>}</button>
-      <button type="button" (click)="game.open({ kind: 'attack' })"><fg-icon name="shield" s />I’m hit</button>
-      <button type="button" (click)="game.open({ kind: 'condition' })"><fg-icon name="warn" s />Conditions</button>
-      <button type="button" (click)="game.open({ kind: 'effect' })"><fg-icon name="sparkle" s />Effects</button>
-      <button type="button" (click)="game.open({ kind: 'rest', rest: 'short' })"><fg-icon name="moon" s />Rest</button>
-      <button type="button" (click)="game.open({ kind: 'time' })"><fg-icon name="clock" s />Time</button>
-    </div>
-    @if (game.settings().sidebar) { <fg-toasts /> }
-    @if (recent().length) { <div class="recent">
-      <div class="side-h">Recent<button class="ib" type="button" title="Session journal" aria-label="Session journal" (click)="game.go('journal')"><fg-icon name="scroll" s /></button></div>
-      @for (r of recent(); track r.id) {
-        <div class="rl" [class.good]="r.tone === 'good'" [class.bad]="r.tone === 'bad'" [title]="r.text"><b>{{ r.when }}</b><span>{{ r.text }}</span></div>
-      }
-    </div> }
-    <div class="side-foot">
-      @if (game.session(); as s) {
-
-        <div class="row"><span>{{ status() }}</span><span class="num">{{ length() }}</span></div>
-      } @else {
-        <b>Ready to play</b>
-        <div class="row">Your first action starts a session.</div>
-      }
-    </div>
   `,
 })
 export class Sidebar {
   protected readonly game = inject(Game);
-  protected readonly screens = SCREENS;
+  protected readonly groups = GROUPS;
   protected readonly key = MOD_KEY;
   protected readonly def = this.game.def;
-  protected readonly campaign = this.game.campaign;
-
-  /** Ticks every 30 s so the session length stays current. */
+  readonly showToasts = input(true);
+  readonly navigated = output<void>();
   private readonly tick = signal(Date.now());
 
   constructor() {
-    const t = setInterval(() => this.tick.set(Date.now()), 30_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(t));
+    const timer = setInterval(() => this.tick.set(Date.now()), 30_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
 
-  /** The last few things that happened: no rolls, turn markers or undo bookkeeping (the journal keeps those). */
-  protected readonly recent = computed(() => {
-    const j = this.game.journal();
-    const now = this.tick();
-    const out: { id: number; when: string; text: string; tone: string | undefined }[] = [];
-    for (let i = j.entries.length - 1; i >= 0 && out.length < 3; i--) {
-      const e = j.entries[i];
-      if (e.session !== this.game.session()?.n) continue;
-      if (e.kind === 'roll' || e.kind === 'session' || e.kind === 'turn') continue;
-      if (e.kind === 'edit' && /^(Undid|Redid): /.test(e.text)) continue;
-      // Within a fight the round says when; otherwise real time does, since the game clock may not have moved.
-      const when = e.round ? `R${e.round}` : ago(Math.max(0, (now - Date.parse(e.real)) / 1000));
-      out.push({ id: e.id, when, text: e.text, tone: e.tone });
-    }
-    return out;
-  });
-
-  protected readonly status = computed(() => {
-    const s = this.game.state();
-    if (s.combat) return s.combat.round ? `Combat · round ${s.combat.round}` : 'Combat';
-    if (s.rest) return 'Short rest';
-    return 'Exploring';
-  });
+  protected go(screen: Screen, focusId?: string): void {
+    this.navigated.emit();
+    this.game.go(screen, focusId);
+  }
 
   protected readonly length = computed(() => {
-    const s = this.game.session();
-    if (!s) return '';
-    const min = Math.max(0, Math.round(sessionSeconds(s, this.tick()) / 60));
+    const session = this.game.session();
+    if (!session) return '';
+    const min = Math.max(0, Math.round(sessionSeconds(session, this.tick()) / 60));
     return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
   });
 }

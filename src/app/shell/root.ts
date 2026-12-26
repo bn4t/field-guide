@@ -1,8 +1,8 @@
-import { ApplicationRef, ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, untracked } from '@angular/core';
+import { ApplicationRef, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { Game, Overlay, SCREENS, Screen } from '../game/game';
 import { MenuCommand } from '../platform/bridge';
-import { Icon, MOD_KEY, typing } from '../ui/ui';
-import { SaveStatus, Titlebar } from './titlebar';
+import { Icon, typing } from '../ui/ui';
+import { Titlebar } from './titlebar';
 import { Sidebar } from './sidebar';
 import { Inspector } from './inspector';
 import { DiceTray } from './dice-tray';
@@ -37,7 +37,7 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
   selector: 'fg-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    Icon, Titlebar, SaveStatus, Sidebar, Inspector, DiceTray, Toasts,
+    Icon, Titlebar, Sidebar, Inspector, DiceTray, Toasts,
     PlayScreen, SpellsScreen, ChecksScreen, SatchelScreen, CompanionScreen, JournalScreen, SheetScreen, LibraryScreen, WikiScreen,
     AttackSheet, Palette, SessionDialog, NotesDialog, RestDialog, TimeDialog, ConditionDialog, BackupsDialog, EffectDialog, CannonDialog, Hud,
   ],
@@ -55,56 +55,43 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
   template: `
     @if (hud) {
       <fg-hud />
-    } @else if (game.screen() === 'library') {
-      <div class="win">
-        <div class="tb">
-          <div class="tb-l" [attr.inert]="modal() ? '' : null"><span class="traffic"></span>
-            <button class="ib back" aria-label="Back" [disabled]="!game.backStack().length" (click)="game.navigate('back')"><fg-icon name="chevron-right" /></button>
-            <button class="ib" aria-label="Forward" [disabled]="!game.forwardStack().length" (click)="game.navigate('forward')"><fg-icon name="chevron-right" /></button>
-          </div>
-          <div class="tb-c"><b>Saved games</b></div>
-          <div class="tb-r">
-            <button class="k-pill" type="button" [attr.inert]="modal() ? '' : null" (click)="command('palette')"><fg-icon name="search" />Search actions &amp; wiki<kbd>{{key}}K</kbd></button>
-            <button class="btn ghost" type="button" [attr.inert]="modal() ? '' : null" (click)="game.go('play')">Play as {{ game.def().short }}</button>
-            <fg-save-status [attr.inert]="modal() ? '' : null" />
-          </div>
-        </div>
-        <section fg-library [attr.inert]="modal() ? '' : null"></section>
-        @switch (game.overlay()?.kind) {
-          @case ('backups') { <fg-backups /> }
-        }
-        <fg-toasts [attr.inert]="modal() ? '' : null" />
-      </div>
     } @else {
       <div class="win">
-        <header fg-titlebar [attr.inert]="modal() ? '' : null"></header>
-        <div class="body">
-          <aside fg-sidebar [attr.inert]="!game.settings().sidebar || modal() ? '' : null"></aside>
+        <header fg-titlebar [compactNav]="compactNav()" [statusButton]="!pinnedStatus()" (openNav)="showDrawer('nav')" (openStatus)="showDrawer('status')" [attr.inert]="modal() ? '' : null"></header>
+        <div class="body" [class.full-board]="!pinnedStatus()" [class.no-nav]="compactNav() || !game.settings().sidebar">
+          @if (!compactNav() && game.settings().sidebar) {
+            <aside fg-sidebar [attr.inert]="modal() ? '' : null"></aside>
+          }
           <main class="center">
-            <div class="screen-host" [attr.inert]="modal() ? '' : null">
-              @for (revision of [game.boardRevision()]; track revision) {
-                <div class="board-host" [hidden]="game.screen() === 'wiki'">
-                  @switch (game.board()) {
-                    @case ('spells') { <div fg-spells></div> }
-                    @case ('checks') { <div fg-checks></div> }
-                    @case ('satchel') { <div fg-satchel></div> }
-                    @case ('companion') { <div fg-companion></div> }
-                    @case ('journal') { <div fg-journal></div> }
-                    @case ('sheet') { <div fg-sheet></div> }
-                    @default { <div fg-play></div> }
-                  }
-                </div>
-                @if (game.screen() === 'wiki') { <fg-wiki /> }
-              }
-            </div>
-            <!-- A physical roll a dialog is waiting on stays reachable. -->
-            <div fg-dice-tray [attr.inert]="modal() && !game.pendingPhysical() ? '' : null"></div>
+            @if (game.screen() === 'library') {
+              <section fg-library [attr.inert]="modal() ? '' : null"></section>
+            } @else {
+              <div class="screen-host" [attr.inert]="modal() ? '' : null">
+                @for (revision of [game.boardRevision()]; track revision) {
+                  <div class="board-host" [hidden]="game.screen() === 'wiki'">
+                    @switch (game.board()) {
+                      @case ('spells') { <div fg-spells></div> }
+                      @case ('checks') { <div fg-checks></div> }
+                      @case ('satchel') { <div fg-satchel></div> }
+                      @case ('companion') { <div fg-companion></div> }
+                      @case ('journal') { <div fg-journal></div> }
+                      @case ('sheet') { <div fg-sheet></div> }
+                      @default { <div fg-play></div> }
+                    }
+                  </div>
+                  @if (game.screen() === 'wiki') { <fg-wiki /> }
+                }
+              </div>
+            }
+            @if (game.screen() !== 'library' || game.pendingPhysical()) {
+              <div fg-dice-tray [attr.inert]="modal() && !game.pendingPhysical() ? '' : null"></div>
+            }
             @if (game.overlay()?.kind === 'attack') { <fg-attack [attr.inert]="game.pendingPhysical() ? '' : null" /> }
           </main>
           @for (revision of [game.boardRevision()]; track revision) {
-            <aside fg-inspector [hidden]="game.screen() === 'wiki'" [attr.inert]="modal() ? '' : null"></aside>
+            @if (pinnedStatus()) { <aside fg-inspector [attr.inert]="modal() ? '' : null"></aside> }
           }
-          @if (!game.settings().sidebar) { <fg-toasts [attr.inert]="modal() ? '' : null" /> }
+          @if (compactNav() || !game.settings().sidebar) { <fg-toasts [attr.inert]="modal() ? '' : null" /> }
           @switch (game.overlay()?.kind) {
             @case ('new-session') { <fg-session-dialog /> }
             @case ('end-session') { <fg-session-dialog /> }
@@ -119,6 +106,15 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
           }
         </div>
       </div>
+      <dialog #drawer class="utility-drawer" [class.nav-drawer]="panel() === 'nav'" [attr.aria-label]="panel() === 'nav' ? 'Navigation' : 'Character status'" (close)="panel.set(null)" (click)="$event.target === drawer && drawer.close()">
+        <div class="drawer-body">
+          <div class="drawer-head"><b>{{ panel() === 'nav' ? 'Field Guide' : 'Character status' }}</b>
+            <button class="ib" type="button" aria-label="Close panel" autofocus (click)="drawer.close()"><fg-icon name="x" /></button>
+          </div>
+          @if (panel() === 'nav') { <aside fg-sidebar [showToasts]="false" (navigated)="drawer.close()"></aside> }
+          @if (panel() === 'status') { <aside fg-inspector (navigated)="drawer.close()"></aside> }
+        </div>
+      </dialog>
     }
     <div class="sr" aria-live="polite" aria-atomic="true">{{ game.announcement() }}</div>
     <datalist id="fg-party">@for (p of game.party(); track p) {<option [value]="p"></option>}</datalist>
@@ -127,8 +123,27 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
 export class Root {
   protected readonly game = inject(Game);
   private readonly app = inject(ApplicationRef);
-  protected readonly key = MOD_KEY;
   protected readonly hud = this.game.window === 'hud';
+
+  private readonly drawer = viewChild<ElementRef<HTMLDialogElement>>('drawer');
+  protected readonly panel = signal<'nav' | 'status' | null>(null);
+  protected readonly compactNav = this.breakpoint('(max-width: 760px)');
+  private readonly compactBoard = this.breakpoint('(max-width: 1120px)');
+  protected readonly pinnedStatus = computed(() => !this.compactBoard() && this.game.screen() === 'play');
+
+  private breakpoint(query: string) {
+    const media = typeof matchMedia === 'function' ? matchMedia(query) : null;
+    const matches = signal(media?.matches ?? false);
+    const update = () => matches.set(media!.matches);
+    media?.addEventListener?.('change', update);
+    inject(DestroyRef).onDestroy(() => media?.removeEventListener?.('change', update));
+    return matches.asReadonly();
+  }
+
+  protected showDrawer(panel: 'nav' | 'status'): void {
+    this.panel.set(panel);
+    this.drawer()?.nativeElement.showModal();
+  }
 
   /** Per-character accent from its definition, so a third character needs no CSS. */
   protected readonly accent = computed(() => {
@@ -141,6 +156,10 @@ export class Root {
   protected readonly modal = computed(() => !!this.game.overlay() || !!this.game.pendingPhysical());
 
   constructor() {
+    effect(() => {
+      const panel = this.panel();
+      if (this.modal() || (panel === 'nav' && !this.compactNav()) || (panel === 'status' && this.pinnedStatus())) this.drawer()?.nativeElement.close();
+    });
     const off = this.game.native?.onMenuCommand(c => this.command(c));
     inject(DestroyRef).onDestroy(() => off?.());
     if (typeof document !== 'undefined') {
@@ -193,6 +212,7 @@ export class Root {
   command(c: MenuCommand): void {
     const g = this.game;
     if (g.pendingPhysical() && c !== 'undo' && c !== 'redo') return;
+    this.drawer()?.nativeElement.close();
     if (c === 'undo' || c === 'redo') {
       if (typing()) { document.execCommand(c); return; }
       if (g.pendingPhysical()) return;
@@ -204,7 +224,7 @@ export class Root {
     const screen = GO[c];
     if (screen) { g.go(screen); return; }
     switch (c) {
-      case 'palette': this.onBoard(); this.openForTyping({ kind: 'palette' }); return;
+      case 'palette': this.openForTyping({ kind: 'palette' }); return;
       case 'hud': g.toggleHud(); return;
       case 'export': void g.exportToFile(); return;
       case 'import': void g.importFromFile(); return;
@@ -213,7 +233,7 @@ export class Root {
       case 'toggle-edit': g.toggleEdit(); return;
       case 'short-rest': g.go('play'); g.open({ kind: 'rest', rest: 'short' }); return;
       case 'long-rest': g.go('play'); g.open({ kind: 'rest', rest: 'long' }); return;
-      case 'advance-time': this.onBoard(); this.openForTyping({ kind: 'time' }); return;
+      case 'advance-time': this.openForTyping({ kind: 'time' }); return;
     }
   }
 
@@ -247,11 +267,6 @@ export class Root {
     this.openKind = kind;
   }
 
-  /** The Library renders only its own overlays: leave it before opening one of the board's. */
-  private onBoard(): void {
-    if (this.game.screen() === 'library') this.game.go('play');
-  }
-
   onKey(e: KeyboardEvent): void {
     const g = this.game;
     const mod = e.metaKey || e.ctrlKey;
@@ -262,6 +277,10 @@ export class Root {
     }
     if (document.querySelector('.roll-log:popover-open')) return;
 
+    if (this.drawer()?.nativeElement.open) {
+      if (!mod || !['k', 'f', '[', ']', '1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(key)) return;
+      this.drawer()?.nativeElement.close();
+    }
     if (mod && !e.altKey) {
       if (!this.hud && !g.overlay() && !e.shiftKey) {
         if (key === '[' || key === ']') {
@@ -274,13 +293,13 @@ export class Root {
           const input = document.querySelector<HTMLInputElement>(g.screen() === 'wiki' ? 'fg-wiki input' :
             '.board-host input[type=search], .board-host input[aria-label="Filter spells"]');
           if (input) { input.focus(); input.select(); }
-          else { this.onBoard(); this.openForTyping({ kind: 'palette' }); }
+          else { this.openForTyping({ kind: 'palette' }); }
           return;
         }
       }
       // In Electron the menu accelerators handle these; the browser build needs them here.
       if (g.native) return;
-      if (key === 'k') { e.preventDefault(); this.onBoard(); this.openForTyping({ kind: 'palette' }); return; }
+      if (key === 'k') { e.preventDefault(); this.openForTyping({ kind: 'palette' }); return; }
       if (key === 'z' && !typing()) { e.preventDefault(); this.command(e.shiftKey ? 'redo' : 'undo'); return; }
       if (key === 'e' && !e.shiftKey) { e.preventDefault(); g.toggleEdit(); return; }
       const screen = key === '8' ? 'library' : SCREENS.find(s => s.key === key)?.id;

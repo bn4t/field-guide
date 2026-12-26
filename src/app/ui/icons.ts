@@ -1,5 +1,9 @@
 /** Icon paths (24×24, stroke-based), shared with the mockups in redesign/app.js. */
 export const ICONS: Record<string, string> = {
+  compass: '<circle cx="12" cy="12" r="8.6"/><path d="m16.7 7.3-3.1 6.3-6.3 3.1 3.1-6.3zM12 1v3M12 20v3M1 12h3M20 12h3"/>',
+  d20: '<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7h18l-9 15zM3 17l9-15 9 15z"/>',
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  sliders: '<path d="M3 7h7m4 0h7M3 17h12m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="17" cy="17" r="2"/>',
   play: '<polygon points="7 4 19 12 7 20 7 4"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   dice: '<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r=".7" fill="currentColor"/><circle cx="15" cy="15" r=".7" fill="currentColor"/><circle cx="15" cy="9" r=".7" fill="currentColor"/><circle cx="9" cy="15" r=".7" fill="currentColor"/>',

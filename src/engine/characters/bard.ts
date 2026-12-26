@@ -98,7 +98,7 @@ export const BARD: CharacterDef = {
   short: 'Bard',
   campaign: 'Demo campaign',
   accent: { dark: '#ef94bb', light: '#b5487a', ink: '#3a0f22' },
-  banner: { src: 'art/vale.svg#dusk', alt: '' },
+  banner: { src: 'art/moonbridge.webp', alt: 'An arched bridge crossing a lavender valley at dusk' },
   portrait: { src: 'art/bard.svg', alt: 'Bard class icon' },
   race: 'Half-Elf',
   size: 'Medium',

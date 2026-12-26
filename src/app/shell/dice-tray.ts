@@ -29,7 +29,7 @@ import { Icon } from '../ui/ui';
         </button>
         <fg-roll-log />
       } @else {
-        <div class="last"><span class="d20b"><fg-icon name="dice" /></span><div class="meta"><b>Dice tray</b><span>Choose a die to roll</span></div></div>
+        <div class="last"><span class="tray-mark"><fg-icon name="d20" /></span><div class="meta"><b>Dice tray</b><span>Choose a die to roll</span></div></div>
       }
       <div class="dset" role="group" aria-label="Roll a die">
         @for (n of dice; track n) {

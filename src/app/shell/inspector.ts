@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
 import { CONDITIONS, EXHAUSTION, formatRemaining, ordinal } from '../../engine/core';
 import { cannonMax, handItem, hasCondition } from '../../engine/derive';
 import { apply } from '../../engine/engine';
@@ -11,8 +11,10 @@ import { Icon, Pips, sg } from '../ui/ui';
   imports: [Icon, Pips],
   host: { class: 'insp', 'aria-label': 'Character status' },
   template: `
+    <h2 class="status-title">Character status</h2>
     <!-- Hit points -->
-    <section aria-label="Hit points">
+    <section class="health-panel" aria-label="Hit points">
+      <div class="vital-label"><fg-icon name="heart" />Hit points</div>
       <div class="hp-row">
         @if (game.edit()) {
           <input class="edit-num hp-edit" type="number" min="0" [max]="max()" [value]="s().hp" aria-label="Current HP" (change)="edit('hp', $event)">
@@ -63,15 +65,15 @@ import { Icon, Pips, sg } from '../ui/ui';
         <span class="go">@if (game.combat()?.deathSaveDue) {Roll now} @else {Open}<fg-icon name="arrow" s /></span>
       </button>
     } @else if (game.dead()) {
-      <button class="death-mini dead" type="button" (click)="game.go('play')"><span class="k"><fg-icon name="skull" s />Dead</span><span class="go">Open<fg-icon name="arrow" s /></span></button>
+      <button class="death-mini dead" type="button" (click)="go('play')"><span class="k"><fg-icon name="skull" s />Dead</span><span class="go">Open<fg-icon name="arrow" s /></span></button>
     } @else if (s().hp <= 0 && s().death.wakesAt !== null) {
       <p class="hint">Stable and unconscious. Wakes with 1 HP in {{ remaining(s().death.wakesAt!) }} unless healed sooner.</p>
     }
 
     <dl class="stats">
       <div [title]="acTitle()"><dt>AC</dt><dd [class.up]="shieldUp()">{{ game.ac() }}</dd></div>
-      <div [title]="speedTitle()"><dt>Speed</dt><dd>{{ game.speed() }}</dd></div>
-      <div title="Initiative bonus"><dt>Init</dt><dd>{{ sg(n().initiative) }}</dd></div>
+      <div [title]="speedTitle()"><dt>Speed</dt><dd>{{ game.speed() }}<small> ft</small></dd></div>
+      <div title="Initiative bonus"><dt>Initiative</dt><dd>{{ sg(n().initiative) }}</dd></div>
       <div [title]="'Spell attack ' + sg(n().spellAttack)"><dt>Spell DC</dt><dd>{{ n().spellDc }}</dd></div>
     </dl>
 
@@ -107,10 +109,10 @@ import { Icon, Pips, sg } from '../ui/ui';
 
     <!-- Resources -->
     <section>
-      <div class="isl">Resources<button type="button" (click)="game.toggleEdit()">{{ game.edit() ? 'Done' : 'Edit' }}</button></div>
+      <div class="isl"><span><fg-icon name="bolt" s />Resources</span><button type="button" (click)="game.toggleEdit()">{{ game.edit() ? 'Done' : 'Edit' }}</button></div>
       <div class="res">
         @for (max of def().spellcasting.slots; track $index; let i = $index) {
-          <span>{{ ordinal(i + 1) }}</span><fg-pips [max]="max" [on]="s().slots[i]" />
+          <span>{{ ordinal(i + 1) }} slots</span><fg-pips [max]="max" [on]="s().slots[i]" />
           @if (game.edit()) { <input class="edit-num" type="number" min="0" [max]="max" [value]="s().slots[i]" [attr.aria-label]="ordinal(i + 1) + '-level slots'" (change)="editSlot(i + 1, $event)"> }
           @else { <b>{{ s().slots[i] }}/{{ max }}</b> }
         }
@@ -130,7 +132,7 @@ import { Icon, Pips, sg } from '../ui/ui';
     <!-- Consumables -->
     @if (consumables().length) {
       <section>
-        <div class="isl">Consumables<button type="button" (click)="game.go('satchel', 'fg-supplies')">Use items</button></div>
+        <div class="isl">Consumables<button type="button" (click)="go('satchel', 'fg-supplies')">Use items</button></div>
         <div class="cons">
           @for (r of consumables(); track r.id) {
             <div><span>{{ r.name }}</span>
@@ -145,7 +147,7 @@ import { Icon, Pips, sg } from '../ui/ui';
     <!-- Hands -->
     @if (def().handItems.length) {
       <section>
-        <div class="isl">In hand<button type="button" (click)="game.go('satchel')">Swap</button></div>
+        <div class="isl">In hand<button type="button" (click)="go('satchel')">Swap</button></div>
         <div class="hands">
           <div><small>Left</small>{{ hand('left') }}</div>
           <div><small>Right</small>{{ hand('right') }}</div>
@@ -160,15 +162,15 @@ import { Icon, Pips, sg } from '../ui/ui';
     <!-- Companion -->
     @if (def().cannon; as cd) {
       <section>
-        <div class="isl">{{ cd.name }}<button type="button" (click)="game.go('companion')">Workshop</button></div>
+        <div class="isl">{{ cd.name }}<button type="button" (click)="go('companion')">Workshop</button></div>
         @if (s().cannon; as c) {
-          <button class="comp" type="button" (click)="game.go('companion')">
+          <button class="comp" type="button" (click)="go('companion')">
             <span class="ico"><fg-icon name="cog" /></span>
             <span><b>{{ formName(c.form) }}</b><small>AC {{ cd.ac }} · {{ c.size === 'tiny' ? 'tiny, in hand' : c.inRange ? 'within ' + cd.rangeFt + ' ft' : 'out of range' }}</small></span>
             <span class="r">{{ c.hp }}/{{ cannonMax() }}<small>{{ remaining(c.endsAt) }}</small></span>
           </button>
         } @else {
-          <button class="chip" type="button" (click)="game.go('companion')"><fg-icon name="plus" s />Build {{ cd.name }}</button>
+          <button class="chip" type="button" (click)="go('companion')"><fg-icon name="plus" s />Build {{ cd.name }}</button>
         }
       </section>
     }
@@ -193,7 +195,12 @@ import { Icon, Pips, sg } from '../ui/ui';
   `,
 })
 export class Inspector {
+  readonly navigated = output<void>();
   protected readonly game = inject(Game);
+  protected go(screen: 'play' | 'companion' | 'satchel', focusId?: string): void {
+    this.navigated.emit();
+    this.game.go(screen, focusId);
+  }
   protected readonly s = this.game.state;
   protected readonly def = this.game.def;
   protected readonly n = this.game.n;
@@ -284,7 +291,7 @@ export class Inspector {
 
   /** Death saves live on the Play board; take you there and focus them. */
   protected toDeathSaves(): void {
-    this.game.go('play');
+    this.go('play');
     setTimeout(() => {
       const el = document.getElementById('fg-deathboard');
       el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

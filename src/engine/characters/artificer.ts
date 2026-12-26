@@ -112,7 +112,7 @@ export const ARTIFICER: CharacterDef = {
   short: 'Artificer',
   campaign: 'Demo campaign',
   accent: { dark: '#4fc6a4', light: '#0f7360', ink: '#05271e' },
-  banner: { src: 'art/vale.svg', alt: '' },
+  banner: { src: 'art/valley.webp', alt: 'An alpine river winding past pines and a distant watchtower' },
   portrait: { src: 'art/artificer.svg', alt: 'Artificer class icon' },
   race: 'Rock Gnome',
   size: 'Small',

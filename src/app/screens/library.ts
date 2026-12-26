@@ -31,19 +31,14 @@ interface Card {
   host: { class: 'app-lib' },
   template: `
     <aside class="lib-side">
-      <div class="lib-brand"><span class="lib-mark"><fg-icon name="sparkle" /></span><b>Field Guide</b><small>{{ version() }}</small></div>
-      <nav class="nav" aria-label="Library">
-        <button type="button" aria-current="true"><fg-icon name="user" />Saved games<kbd>{{ game.saves().length }}</kbd></button>
-        <button type="button" (click)="game.go('journal')"><fg-icon name="scroll" />{{ game.def().short }}’s journal</button>
-        <button type="button" (click)="game.go('sheet')"><fg-icon name="book" />{{ game.def().short }}’s sheet</button>
-      </nav>
+      <h2 class="section-title">Game settings</h2>
       <div class="lib-actions">
         <button class="btn" type="button" (click)="game.importFromFile()"><fg-icon name="upload" s />Import backup…</button>
         <button class="btn" type="button" (click)="game.exportToFile()"><fg-icon name="folder" s />Export…</button>
         <button class="btn" type="button" (click)="game.open({ kind: 'backups' })"><fg-icon name="clock" s />Backups…</button>
       </div>
       <section class="lib-set" aria-label="Settings">
-        <div class="side-h">Party &amp; settings</div>
+
         <div class="lib-set-row"><span>Theme</span>
           <div class="seg" role="group" aria-label="Theme">
             @for (t of themes; track t.id) { <button type="button" [attr.aria-pressed]="game.settings().skin === t.id" (click)="set({ skin: t.id })">{{ t.label }}</button> }
@@ -93,14 +88,12 @@ interface Card {
     </aside>
 
     <section class="lib-main">
-      <div class="hd"><h2>Saved games</h2><p>Resume a game or start fresh with the same character.</p></div>
+      <header class="board-heading"><h1>Saved games</h1></header>
       <div class="lib-grid">
         @for (group of groups(); track group.def.id) {
           @let def = group.def;
           <article class="lc" [style]="group.style" [attr.aria-label]="def.name">
-            <div class="lc-art" [class.no-banner]="!def.banner">
-              @if (def.banner; as b) { <img [src]="b.src" [alt]="b.alt"> }
-            </div>
+            <div class="lc-art"><img [src]="def.banner?.src ?? 'art/valley.webp'" [alt]="def.banner?.alt ?? ''"></div>
             <div class="lc-b">
               <div class="lc-h">@if (def.portrait; as p) {<img [src]="p.src" alt="">} @else {<span class="lc-noav"></span>}<span><b>{{ def.name }}</b><small>{{ def.race }} · {{ def.subclass }} {{ def.level }}</small></span></div>
               @if (creating() === def.id) {
@@ -108,7 +101,7 @@ interface Card {
                   <label>New game for {{ def.short }}
                     <input #name class="inp" required maxlength="80" placeholder="Campaign or one-shot name">
                   </label>
-                  <span class="hint">Start with full HP, starting gear and a fresh journal. Your other games stay saved.</span>
+                  <span class="hint">Each game starts with full HP, starting gear and its own journal.</span>
                   <div class="row">
                     <button class="btn" type="button" (click)="creating.set(null)">Cancel</button>
                     <button class="btn pri" type="submit">Start game</button>
@@ -169,7 +162,6 @@ export class LibraryScreen {
     this.game.native?.backups.list().then(l => this.snaps.set(l), () => this.snaps.set([]));
   }
 
-  protected readonly version = computed(() => this.game.native ? `Version ${this.game.native.version} · offline` : 'Web app · works offline');
   protected readonly folder = computed(() => tildify(this.game.native?.store.location ?? ''));
   protected readonly revealLabel = computed(() => this.game.platform === 'darwin' ? 'Show in Finder' : this.game.platform === 'win32' ? 'Show in Explorer' : 'Open folder');
   protected readonly snapLine = computed(() => {

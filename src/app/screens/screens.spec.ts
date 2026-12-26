@@ -153,13 +153,13 @@ describe('Screen interactions', () => {
     game.act({ type: 'addEffect', name: 'Light', seconds: 600 });
     const board = TestBed.createComponent(PlayScreen);
     board.detectChanges();
-    const steps = (board.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.timeline .btn');
-    steps[2].click();
+    const steps = (board.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.time-action .table-links button');
+    steps[0].click();
     board.detectChanges();
     expect(game.now()).toBe(now + 60);
-    expect(steps[3].classList.contains('time-warn')).toBe(true);
-    expect(steps[3].title).toContain('In 9 min · Light ends.');
-    steps[3].click();
+    expect(steps[1].classList.contains('time-warn')).toBe(true);
+    expect(steps[1].title).toContain('In 9 min · Light ends.');
+    steps[1].click();
     expect(game.overlay()).toEqual({ kind: 'time', seconds: 600 });
     expect(game.now()).toBe(now + 60);
     expect(game.state().effects).toHaveLength(1);

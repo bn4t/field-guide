@@ -6,7 +6,7 @@ import { fitToDisplays, type SizeLimits, type WindowStateStore } from './window-
 export const DARK_BACKGROUND = '#15171c';
 export const LIGHT_BACKGROUND = '#f6f8f9';
 
-const MAIN_LIMITS: SizeLimits = { width: 1280, height: 800, minWidth: 1100, minHeight: 700 };
+const MAIN_LIMITS: SizeLimits = { width: 1280, height: 800, minWidth: 480, minHeight: 560 };
 const HUD_LIMITS: SizeLimits = { width: 360, height: 560, minWidth: 320, minHeight: 420 };
 
 export function backgroundColor(): string {

@@ -16,11 +16,11 @@ import { bridge } from '../platform/bridge';
 
 export type Screen = 'play' | 'spells' | 'checks' | 'satchel' | 'companion' | 'journal' | 'sheet' | 'wiki' | 'library';
 export const SCREENS: { id: Screen; label: (d: CharacterDef) => string; icon: string; key: string }[] = [
-  { id: 'play', label: () => 'Play', icon: 'play', key: '1' },
+  { id: 'play', label: () => 'Play board', icon: 'compass', key: '1' },
   { id: 'spells', label: () => 'Spellbook', icon: 'book', key: '2' },
   { id: 'checks', label: () => 'Checks & saves', icon: 'dice', key: '3' },
-  { id: 'satchel', label: () => 'Inventory & hands', icon: 'bag', key: '4' },
-  { id: 'companion', label: d => d.cannon ? `${d.cannon.name}’s workshop` : 'Bard abilities', icon: 'cog', key: '5' },
+  { id: 'satchel', label: () => 'Inventory', icon: 'bag', key: '4' },
+  { id: 'companion', label: d => d.cannon ? 'Workshop' : 'Bard abilities', icon: 'cog', key: '5' },
   { id: 'journal', label: () => 'Session journal', icon: 'scroll', key: '6' },
   { id: 'sheet', label: () => 'Character sheet', icon: 'user', key: '7' },
   { id: 'wiki', label: () => 'Wiki', icon: 'search', key: '9' },

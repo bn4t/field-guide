@@ -31,6 +31,7 @@ interface CostPart { t: string; b?: string; cls?: string }
   host: { class: 'content', '(document:keydown)': 'onKey($event)' },
   template: `
     @let sp = spell();
+    <header class="board-heading spellbook-heading"><h1>Spellbook</h1><span>{{ def().className }} · Level {{ def().level }}</span></header>
     <div class="split">
       <div class="slist">
         <div class="search" (click)="q.focus()">
@@ -56,7 +57,7 @@ interface CostPart { t: string; b?: string; cls?: string }
             <div class="sg"><span>{{ g.title }}</span>@if (g.max) { <fg-pips [max]="g.max" [on]="g.on" [sm]="true" /> }</div>
             @for (x of g.spells; track x.name) {
               <div class="sit-row" [class.off]="!castableSet().has(x.name)">
-                <button class="sit" [title]="x.name" type="button" [attr.aria-current]="x.name === sp.name" (click)="select(x)">
+                <button class="sit" [title]="x.name" type="button" [attr.aria-current]="x.name === sp.name" (click)="select(x); readOnPhone()">
                   <span class="sn">{{ x.name }}</span>
                   <span class="sr">{{ badgeWords(x) }}</span>
                   <span class="r" aria-hidden="true">
@@ -90,7 +91,8 @@ interface CostPart { t: string; b?: string; cls?: string }
           @if (query().trim()) { <button type="button" class="link" (click)="reference(query().trim())">Search all spells in Wiki →</button> }
         </div>
       } @else {
-      <div #details class="sdet">
+      <div #details class="sdet" tabindex="-1">
+        <button class="text-action browse-spells" type="button" (click)="q.focus(); q.scrollIntoView({ block: 'center' })"><fg-icon name="search" s />Browse spells</button>
         <div>
           <div class="eb">{{ levelName(sp.level) }} · {{ sp.school }}
             @if (sp.always) { <span class="tag"><fg-icon name="pin" s />Always prepared</span> }
@@ -456,6 +458,15 @@ export class SpellsScreen {
       .querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }));
   }
 
+  protected readOnPhone(): void {
+    if (typeof matchMedia !== 'function' || !matchMedia('(max-width: 540px)').matches) return;
+    requestAnimationFrame(() => {
+      const detail = this.details()?.nativeElement;
+      detail?.focus({ preventScroll: true });
+      detail?.scrollIntoView({ block: 'start' });
+    });
+  }
+
   protected select(x: SpellDef): void {
     if (x.name !== this.spell().name) {
       const detail = this.details()?.nativeElement;
@@ -554,6 +565,7 @@ export class SpellsScreen {
       e.preventDefault();
       if (i < 0) this.select(list[0]);
       (e.target as HTMLInputElement).blur();
+      this.readOnPhone();
     }
   }
 }

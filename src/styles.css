@@ -11,6 +11,7 @@
 @import './styles/play.css';
 @import './styles/reference.css';
 @import './styles/power.css';
+@import './styles/fieldbook.css';
 
 :root {
   --display: 'Young Serif', Georgia, serif;
