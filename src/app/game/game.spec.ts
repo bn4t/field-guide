@@ -96,6 +96,32 @@ describe('Game service', () => {
     expect(g.canRedo()).toBe(false);
   });
 
+  it('includes the other window’s cast when damage arrives before its journal event', () => {
+    const g = setup();
+    g.startSession('Test');
+    const state = 'fg.state.artificer', journal = 'fg.journal.artificer';
+    const actor = setup(TestBed.inject(KvStore).all());
+    actor.act({ type: 'cast', spell: 'Web', slot: 2 });
+    const written = TestBed.inject(KvStore).all();
+    expect(JSON.parse(written[state]).conc.spell).toBe('Web');
+
+    const other = setup();
+    localStorage.setItem(state, written[state]);
+    localStorage.setItem(journal, written[journal]);
+    const queue = (key: string) => {
+      const e = new StorageEvent('storage', { key, newValue: written[key] });
+      Object.defineProperty(e, 'storageArea', { value: localStorage });
+      window.dispatchEvent(e);
+    };
+    queue(state);
+    other.damage(24);
+    queue(journal);
+    expect(other.state().concSaves).toEqual([12]);
+    const entries = other.journal().entries.map(e => e.text);
+    expect(entries.some(t => t.includes('Cast Web'))).toBe(true);
+    expect(entries.at(-1)).toContain('Took 24 damage');
+  });
+
   it('a refused action changes nothing and shows a toast', () => {
     const g = setup();
     const before = g.state();
@@ -159,6 +185,49 @@ describe('Game service', () => {
     expect(g.state().combat!.action).toBe(false);
   });
 
+  it.each(['finishRest', 'advance', 'startCombat'] as const)('waits for a real Song of Rest die before %s and undoes both together', type => {
+    const g = setup();
+    g.switchCharacter(BARD.id);
+    g.setSettings({ physical: true });
+    g.damage(20);
+    g.act({ type: 'shortRest', song: 'd6' });
+    expect(g.act({ type: 'spendHitDie', face: 3.2 })).toBe(false);
+    expect(g.act({ type: 'spendHitDie', face: 8 })).toBe(true);
+    const before = g.state();
+    expect(before.hp).toBe(28);
+    const next = vi.fn();
+    const action = type === 'advance' ? { type, seconds: 60 } as const : { type };
+    g.moveOn(action, next);
+    expect(g.pendingPhysical()?.spec).toBe('d6');
+    g.skipPhysical();
+    expect(g.state()).toBe(before);
+    g.moveOn(action, next);
+    expect(g.submitPhysical('=4')).toBe(false);
+    expect(g.submitPhysical('7')).toBe(false);
+    expect(next).not.toHaveBeenCalled();
+    expect(g.submitPhysical('4')).toBe(true);
+    expect(next).toHaveBeenCalledOnce();
+    expect(g.state()).toMatchObject({ hp: 32, rest: null });
+    expect(!!g.combat()).toBe(type === 'startCombat');
+    expect(g.now()).toBe(before.clock.now + (type === 'advance' ? 60 : 0));
+    expect(g.tray()).toHaveLength(2);
+    expect(g.lastRoll()).toMatchObject({ total: 4, physical: true });
+    g.undo();
+    expect(g.state()).toEqual(before);
+  });
+
+  it('lets the other window edit notes during a physical roll without breaking Undo', () => {
+    const g = setup();
+    g.damage(7);
+    g.roll({ label: 'Stealth', spec: '1d20+2' }, true);
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'fg.state.artificer', newValue: JSON.stringify({ ...g.state(), notes: 'Nera' }),
+    }));
+    expect(g.submitPhysical('14')).toBe(true);
+    g.undo();
+    expect(g.state()).toMatchObject({ hp: 59, notes: 'Nera' });
+  });
+
   it('physical dice: asks for faces, then feeds the result to the follow-up', () => {
     const g = setup();
     g.setSettings({ physical: true });
@@ -171,6 +240,101 @@ describe('Game service', () => {
     expect(got).toBe(16);
     expect(g.lastRoll()?.physical).toBe(true);
     expect(g.pendingPhysical()).toBeNull();
+  });
+
+  it('previews and commits only whole faces, and never asks for faces on fixed damage', () => {
+    const g = setup();
+    g.setSettings({ physical: true });
+    expect(g.roll({ label: 'Unarmed', spec: '1' })?.total).toBe(1);
+    g.roll({ label: 'Damage', spec: '1d10+1d8+3', crit: true });
+    for (const invalid of ['1e1 2 3 4', '1.0 2 3 4', '1 2 3 9', '=99999999999999999']) {
+      expect(g.submitPhysical(invalid)).toBe(false);
+    }
+    expect(g.lastRoll()?.total).toBe(1);
+    expect(g.submitPhysical('9, 10, 7, 8')).toBe(true);
+    expect(g.lastRoll()).toMatchObject({ total: 37, crit: true, physical: true });
+  });
+
+  it('keeps session rolls across a restart, including physical roll context and the round', () => {
+    const g = setup();
+    g.act({ type: 'startCombat' });
+    g.act({ type: 'startTurn' });
+    g.roll({ label: 'To hit', spec: 'd20+5', mode: 'advantage' }, true);
+    g.submitPhysical('8 20');
+    g.roll({ label: 'Damage', spec: '1d8+4', crit: true }, true);
+    g.submitPhysical('=19');
+    TestBed.tick();
+    const loaded = setup(TestBed.inject(KvStore).all());
+    expect(loaded.tray()).toMatchObject([
+      { label: 'Damage', round: 1, total: 19, physical: true, crit: true },
+      { label: 'To hit', round: 1, total: 25, nat: 20, spec: 'd20+5', mode: 'advantage' },
+    ]);
+    loaded.startSession('Elsewhere');
+    expect(loaded.tray()).toEqual([]);
+    for (let i = 0; i < 24; i++) loaded.roll({ label: 'Roll ' + i, spec: 'd20' });
+    expect(loaded.tray()).toHaveLength(20);
+    expect(loaded.tray().at(-1)?.label).toBe('Roll 4');
+    loaded.selectSession(1);
+    expect(loaded.tray()).toEqual(g.tray());
+  });
+
+  it('keeps the attack through a HUD HP edit, drops unsafe undo, and stops at a turn change', () => {
+    const g = setup();
+    g.act({ type: 'startCombat' });
+    g.act({ type: 'startTurn' });
+    g.act({ type: 'cast', spell: 'Fire Bolt' });
+    const key = 'spell:Fire Bolt';
+    g.resolving.set({ key });
+    g.roll({ label: 'To hit', spec: 'd20+7', card: { key, step: 'hit' }, undoAction: 'cast' }, true);
+    expect(g.physicalUndo()).toBe('cast');
+    const update = (state: unknown) => window.dispatchEvent(new StorageEvent('storage', {
+      key: 'fg.state.artificer', newValue: JSON.stringify(state),
+    }));
+    update({ ...g.state(), hp: 55 });
+    expect(g.physicalUndo()).toBeFalsy();
+    g.undoPhysical();
+    expect(g.state().hp).toBe(55);
+    expect(g.submitPhysical('16')).toBe(true);
+    expect(g.resolving()?.hit?.total).toBe(23);
+    g.roll({ label: 'Damage', spec: '1d8', card: { key, step: 'damage' } }, true);
+    update({ ...g.state(), combat: { ...g.combat(), turn: false } });
+    expect(g.pendingPhysical()).toBeNull();
+    expect(g.resolving()).toBeNull();
+  });
+
+  it('protects the pending death save and requires the natural face, including a bonus die', () => {
+    const g = setup();
+    g.damage(60);
+    g.act({ type: 'startCombat' });
+    g.rollDeathSave(true);
+    expect(g.pendingPhysical()).toBeNull();
+    g.act({ type: 'startTurn' });
+    g.act({ type: 'addEffect', name: 'Bless', seconds: 60, mods: { dice: [{ on: ['save'], add: '1d4' }] } });
+    expect(g.act({ type: 'endTurn' })).toBe(false);
+    g.rollDeathSave(true);
+    g.roll({ label: 'Accidental roll', spec: '1d8' });
+    expect(g.pendingPhysical()?.spec).toBe('1d20+1d4');
+    expect(g.submitPhysical('=20')).toBe(false);
+    expect(g.submitPhysical('20')).toBe(false);
+    expect(g.submitPhysical('20 1')).toBe(true);
+    expect(g.state().hp).toBe(1);
+    expect(g.deathSaveDue()).toBe(false);
+    expect(g.act({ type: 'endTurn' })).toBe(true);
+  });
+
+  it('cancels physical entry on undo and clears follow-ups at a session boundary', () => {
+    const g = setup();
+    g.setSettings({ physical: true });
+    g.damage(1);
+    g.resolving.set({ key: 'spell:heal', target: 'self' });
+    g.roll({ label: 'Heal', spec: '1d8', then: r => g.heal(r.total) });
+    g.undo();
+    expect(g.submitPhysical('5')).toBe(false);
+    expect(g.resolving()).toBeNull();
+    g.redo();
+    expect(g.resolving()?.target).toBe('self');
+    g.startSession('Another day');
+    expect(g.resolving()).toBeNull();
   });
 
   it('rolls a concentration save against the pending DC', () => {

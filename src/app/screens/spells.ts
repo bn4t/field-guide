@@ -125,7 +125,7 @@ interface CostPart { t: string; b?: string; cls?: string }
         } @else if (rolls().length) {
           <div class="row-btns">
             @for (r of rolls(); track r.label) {
-              <button class="btn" type="button" (click)="rollIt(r)"><fg-icon name="dice" s />{{ r.label }} <span class="x">{{ r.spec }}</span></button>
+              <button class="btn" type="button" (click)="rollIt(r)"><fg-icon name="dice" s />{{ r.label }} <span class="x">{{ r.kind === 'attack' ? game.attackRoll(r.spec, spell().range === 'Touch').spec : r.spec }}</span></button>
             }
           </div>
         }
@@ -487,8 +487,7 @@ export class SpellsScreen {
     const cannon = !!r.cannon;
     this.game.roll({
       label: `${sp.name} · ${r.label.toLowerCase()}`,
-      spec: r.spec,
-      ...(r.kind === 'attack' || r.kind === 'check' || r.kind === 'save' ? {} : { mode: 'normal' as const }),
+      ...(r.kind === 'attack' ? this.game.attackRoll(r.spec, sp.range === 'Touch') : { spec: r.spec }),
       then: res => {
         if (r.kind !== 'heal') return;
         if (cannon ? !!this.s().cannon : sp.targets === 'self-or-other') this.offer.set({ total: res.total, cannon, spell: sp.name });

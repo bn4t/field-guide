@@ -2,11 +2,12 @@ import { Injectable, Injector, afterNextRender, computed, effect, inject, signal
 import { CHARACTERS, ARTIFICER, characterForSave } from '../../engine/characters';
 import { CharacterDef } from '../../engine/defs';
 import {
-  RollAdvice, ac, acBreakdown, castable, focusReady, hpMax, incapacitated, isDead, isDying, moveLimit, moveRemaining, nums, numsNow, rollAdvice, speed, turnLeft,
+  RollAdvice, ac, acBreakdown, castable, focusReady, hpMax, incapacitated, isDead, isDying, moveLimit, moveRemaining, nums, numsNow, rollAdvice, rollExtras, speed, turnLeft,
 } from '../../engine/derive';
-import { ABILITIES, Condition, CONDITIONS } from '../../engine/core';
+import { ABILITIES, Condition, CONDITIONS, formatDuration } from '../../engine/core';
 import { Action, apply } from '../../engine/engine';
-import { RollMode, RollResult, countFaces, isD20Spec, physicalTotal, roll, scorePhysical } from '../../engine/dice';
+import { RollMode, RollResult, countFaces, isD20Spec, parseSpec, roll } from '../../engine/dice';
+import { readPhysical } from './physical';
 import { CharacterState, fresh, restore } from '../../engine/state';
 import { Journal, NewEntry, append, currentSession, emptyJournal, endSession, renameSession, restoreJournal, resumeSession, setSessionPaused, startSession } from '../../engine/journal';
 import { LEGACY_KEYS, importLegacy, readBackup } from '../../engine/legacy';
@@ -29,9 +30,10 @@ export type Overlay =
   | { kind: 'palette'; query?: string }
   | { kind: 'new-session' }
   | { kind: 'end-session' }
+  | { kind: 'notes' }
   | { kind: 'attack' }
   | { kind: 'rest'; rest: 'short' | 'long' }
-  | { kind: 'time' }
+  | { kind: 'time'; seconds?: number }
   | { kind: 'condition' }
   | { kind: 'backups' }
   | { kind: 'cannon' }
@@ -39,6 +41,7 @@ export type Overlay =
 
 export interface TrayRoll {
   id: number;
+  round?: number;
   label: string;
   spec: string;
   total: number;
@@ -51,11 +54,32 @@ export interface TrayRoll {
 
 export interface Toast { id: number; text: string; tone: 'info' | 'bad' | 'good'; undo: boolean }
 
+// Follow-up rolls stay on the board across lookups, but never persist into another session.
+export interface Resolving {
+  key: string;
+  slot?: number;
+  wand?: string | null;
+  thrown?: boolean;
+  target?: 'self' | 'other';
+  total?: number;
+  hit?: Pick<RollResult, 'total' | 'd20' | 'detail'>;
+  damage?: Pick<RollResult, 'total' | 'crit' | 'detail'>;
+}
+interface HistoryStep { action?: Action['type']; state: CharacterState; label: string; resolving: Resolving | null; flashCheck: number | null }
+
 export interface RollRequest {
   label: string;
   spec: string;
   mode?: RollMode;
   crit?: boolean;
+  /** Death saves and engine-scored healing need the actual faces. */
+  requireFaces?: boolean;
+  /** Hit Dice and Song of Rest produce their own journal rolls through the engine. */
+  engineFace?: boolean;
+  /** A roll made immediately after a successful action can offer to reverse that action. */
+  undoAction?: 'cast' | 'attack' | 'use' | 'activation' | 'combat start' | 'hide';
+  /** Only to-hit and damage rolls for this specific card update its result. */
+  card?: { key: string; step: 'hit' | 'damage' };
   /** Called with the result (digital or physical). */
   then?: (r: RollResult) => void;
 }
@@ -67,7 +91,7 @@ export interface Settings {
   /** The rest of the party, offered wherever a feature targets an ally (Bardic Inspiration, Healing Word). */
   party: string[];
 }
-export interface Profile { campaign: string; lastPlayed: string | null; party?: string[] }
+export interface Profile { campaign: string; lastPlayed: string | null; party?: string[]; quickSkills?: string[] }
 
 function cleanParty(value: unknown): string[] {
   return Array.isArray(value) ? [...new Set(value.filter((p): p is string => typeof p === 'string').map(p => p.trim().slice(0, 40)).filter(Boolean))].slice(0, 12) : [];
@@ -141,6 +165,7 @@ export class Game {
   readonly myTurn = computed(() => !!this.state().combat?.turn);
   readonly down = computed(() => this.state().hp <= 0);
   readonly dying = computed(() => isDying(this.state()));
+  readonly deathSaveDue = computed(() => this.dying() && (!this.combat() || !!this.combat()?.deathSaveDue));
   readonly dead = computed(() => isDead(this.state()));
   readonly incapacitated = computed(() => incapacitated(this.state()));
   readonly now = computed(() => this.state().clock.now);
@@ -167,9 +192,28 @@ export class Game {
   /** Text for the shell's polite live region (screen changes and other things a screen reader should hear). */
   readonly announcement = signal('');
   announce(text: string): void { this.announcement.set(''); setTimeout(() => this.announcement.set(text)); }
-  readonly tray = signal<TrayRoll[]>([]);
+  /** One history for the HUD and the board. Include only rolls from the active session. */
+  readonly tray = computed<TrayRoll[]>(() => {
+    const session = this.session();
+    if (!session) return [];
+    const entries = this.journal().entries;
+    const recent: TrayRoll[] = [];
+    for (let i = entries.length - 1; i >= 0 && recent.length < 20; i--) {
+      const e = entries[i], r = e.roll;
+      if (e.session !== session.n || !r) continue;
+      recent.push({
+        id: e.id, round: e.round, label: r.label, total: r.total, detail: r.detail, nat: r.nat ?? null,
+        spec: r.spec ?? '', mode: r.mode ?? 'normal', physical: !!r.physical, crit: !!r.crit,
+      });
+    }
+    return recent;
+  });
   readonly rollMode = signal<RollMode>('normal');
-  readonly pendingPhysical = signal<RollRequest | null>(null);
+  readonly pendingPhysical = signal<(RollRequest & { undoStep?: HistoryStep }) | null>(null);
+  readonly physicalUndo = computed(() => {
+    const p = this.pendingPhysical();
+    return p?.undoStep && p.undoStep === this.lastStep() ? p.undoAction : null;
+  });
   readonly lastRoll = computed(() => this.tray()[0] ?? null);
   /** The last roll as a sentence for screen readers: "Stealth 17, natural 20. d20 12 + 5". */
   readonly rollSpeech = computed(() => {
@@ -179,22 +223,27 @@ export class Game {
     return `${r.label} ${r.total}${nat}. ${r.detail}`;
   });
 
-  private undoStack: { state: CharacterState; label: string }[] = [];
-  private redoStack: { state: CharacterState; label: string }[] = [];
-  readonly canUndo = signal(false);
+  readonly resolving = signal<Resolving | null>(null);
+  /** Identity of the check that received Flash, so Undo and Redo update its displayed total. */
+  readonly flashCheck = signal<number | null>(null);
+  private undoStack: HistoryStep[] = [];
+  private redoStack: HistoryStep[] = [];
+  private readonly lastStep = signal<HistoryStep | undefined>(undefined);
+  readonly lastAction = computed(() => this.lastStep()?.action);
+  readonly canUndo = computed(() => !!this.lastStep());
   readonly canRedo = signal(false);
-  readonly undoLabel = signal<string | null>(null);
+  readonly undoLabel = computed(() => this.lastStep()?.label ?? null);
   private seq = 1;
-  private loading = false;
+  // The engine replaces these objects on each change. An incoming snapshot is already
+  // saved, even if restore() normalised it or reordered its JSON keys.
+  private saved: { state?: CharacterState; journal?: Journal; dice?: SessionSave['dice'] } = {};
 
   constructor() {
     if (typeof matchMedia !== 'undefined') matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', e => this.systemDark.set(e.matches));
     this.migrateLegacy();
     this.reloadAll();
 
-    effect(() => { const s = this.state(); if (!this.loading) this.kv.setJson(K.state(untracked(this.activeId)), s); });
-    effect(() => { const j = this.journal(); if (!this.loading) this.kv.setJson(K.journal(untracked(this.activeId)), j); });
-    effect(() => { const d = this.dice(); if (!this.loading) this.kv.setJson(K.dice(untracked(this.activeId)), d); });
+    effect(() => this.persist(false));
     effect(() => this.kv.setJson(K.settings, this.settings()));
     effect(() => { if (typeof document !== 'undefined') document.documentElement.dataset['skin'] = this.skin(); });
 
@@ -229,6 +278,7 @@ export class Game {
     const p = this.kv.json<Partial<Profile>>(K.profile(id));
     return {
       // Original saves inherit the old shared party until edited.
+      ...(Array.isArray(p?.quickSkills) ? { quickSkills: p.quickSkills.filter(k => typeof k === 'string').slice(0, 5) } : {}),
       party: p?.party === undefined && id === def.id ? undefined : cleanParty(p?.party),
       campaign: typeof p?.campaign === 'string' && p.campaign.trim() ? p.campaign.slice(0, 80) : def.campaign,
       lastPlayed: typeof p?.lastPlayed === 'string' ? p.lastPlayed : null,
@@ -247,57 +297,83 @@ export class Game {
 
   private load(id: string): void {
     const def = characterForSave(id) ?? ARTIFICER;
-    this.loading = true;
+    this.saved = {};
     if (!Object.hasOwn(this.profiles(), id)) id = def.id;
     this.activeId.set(id);
     this.state.set(restore(def, this.kv.json(K.state(id)), nums(def).sanityMax));
     this.journal.set(restoreJournal(this.kv.json(K.journal(id))));
     const dice = this.kv.json<Record<string, number[]>>(K.dice(id));
     this.dice.set(dice && typeof dice === 'object' ? dice : {});
-    this.loading = false;
     this.resetSessionUI();
   }
 
   private resetSessionUI(): void {
+    this.overlay.set(null);
     this.boardRevision.update(n => n + 1);
+    this.flashCheck.set(null);
     this.selectedSpell.set(null);
     this.backStack.set([]);
     this.forwardStack.set([]);
     this.edit.set(false);
     this.clearHistory();
     this.rollMode.set('normal');
-    this.tray.set([]);
     this.toasts.set([]);
   }
 
-  private clearHistory(): void {
+  private clearHistory(keepCard = false): void {
     this.undoStack = []; this.redoStack = [];
     this.syncUndo();
+    if (!keepCard) this.resolving.set(null);
+    const pending = this.pendingPhysical();
+    if (!pending) return;
+    if (keepCard && pending.card && pending.card.key === this.resolving()?.key) return;
     this.cancelPhysical();
   }
 
-  /** Write the active character now (effects would otherwise flush after a switch). */
-  private persist(): void {
-    const id = this.activeId();
-    this.kv.setJson(K.state(id), this.state());
-    this.kv.setJson(K.journal(id), this.journal());
-    this.kv.setJson(K.dice(id), this.dice());
+  /** Explicit saves also retry previously failed writes. */
+  private persist(force = true): void {
+    const id = untracked(this.activeId);
+    const state = this.state(), journal = this.journal(), dice = this.dice();
+    if (force || state !== this.saved.state) this.kv.setJson(K.state(id), state);
+    if (force || journal !== this.saved.journal) this.kv.setJson(K.journal(id), journal);
+    if (force || dice !== this.saved.dice) this.kv.setJson(K.dice(id), dice);
+    this.saved = { state, journal, dice };
   }
 
   private onExternal(key: string): void {
     const id = this.activeId();
     if (key === K.settings) this.loadSettings();
     else if (key === K.state(id)) {
-      this.state.set(restore(this.def(), this.kv.json(key), this.n().sanityMax));
-      // Undo restores a whole character. An older snapshot would also undo the other window’s actions.
-      this.clearHistory();
+      const before = this.state();
+      const next = restore(this.def(), this.kv.json(key), this.n().sanityMax);
+      this.saved.state = next;
+      this.state.set(next);
+      // Typing a note in the main window shouldn't interrupt a pending HUD die or clear its Undo.
+      if (before.notes !== next.notes && JSON.stringify({ ...before, notes: next.notes }) === JSON.stringify(next)) return;
+      // Never undo another window's play. An HP edit can still leave our attack in progress.
+      const a = before.combat, b = next.combat;
+      const sameTurn = a?.startedAt === b?.startedAt && a?.round === b?.round && a?.turn === b?.turn;
+      const keepCard = !!this.resolving() && sameTurn && next.hp > 0 && !isDead(next)
+        && a?.lastAction === b?.lastAction && a?.lastBonus === b?.lastBonus && a?.lastReaction === b?.lastReaction;
+      const pending = this.pendingPhysical();
+      this.clearHistory(keepCard);
+      // An old hit sheet can no longer safely undo or resolve another window's saving throw.
+      const hit = this.overlay()?.kind === 'attack';
+      if (hit) this.close();
+      if (hit || (pending && !this.pendingPhysical())) {
+        this.toast('Board updated in the other window. Check the current HP and pending saves.', 'info', false, 6500);
+      }
     }
     else if (key === K.journal(id)) {
       const journal = restoreJournal(this.kv.json(key));
       if (this.session()?.n !== currentSession(journal)?.n) this.resetSessionUI();
+      this.saved.journal = journal;
       this.journal.set(journal);
     }
-    else if (key === K.dice(id)) { this.loading = true; this.dice.set(this.kv.json(key) ?? {}); this.loading = false; }
+    else if (key === K.dice(id)) {
+      this.saved.dice = this.kv.json(key) ?? {};
+      this.dice.set(this.saved.dice);
+    }
     else if (key === K.active) { const next = this.kv.get(K.active) ?? ARTIFICER.id; if (next !== id && characterForSave(next)) this.load(next); }
     else if (key.startsWith('fg.profile.') || key.startsWith('fg.state.')) {
       this.loadProfiles();
@@ -335,6 +411,10 @@ export class Game {
    * `inline`: the caller shows the result and any notice itself (the hit sheet), so no toast at all.
    */
   act(action: Action, opts: { label?: string; quiet?: boolean; inline?: boolean } = {}): boolean {
+    if (action.type === 'endTurn' && this.deathSaveDue() && this.combat()?.turn) {
+      this.toast('Roll your death save before ending this turn.', 'bad');
+      return false;
+    }
     const before = this.state();
     const r = apply(this.def(), before, action);
     if (!r.ok) {
@@ -348,17 +428,17 @@ export class Game {
     if (action.type === 'setNotes') { this.state.set(r.state); return true; }
     this.ensureSession();
     const label = opts.label ?? r.events[0]?.text ?? action.type;
-    this.undoStack.push({ state: before, label });
+    this.undoStack.push({ action: action.type, state: before, label, resolving: this.resolving(), flashCheck: this.flashCheck() });
+    if (before.combat?.turn !== r.state.combat?.turn || r.state.hp <= 0 || isDead(r.state)) this.resolving.set(null);
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.state.set(r.state);
     this.syncUndo();
     const entries: NewEntry[] = [
       ...r.events.map(e => ({ kind: e.kind, text: e.text, at: e.at, ...(e.tone ? { tone: e.tone } : {}), ...(e.fight ? { fight: e.fight } : {}) })),
-      ...r.rolls.map(x => ({ kind: 'roll' as const, text: `${x.label}: ${x.total}`, at: r.state.clock.now, roll: { label: x.label, total: x.total, detail: x.detail, nat: null } })),
+      ...r.rolls.map(x => ({ kind: 'roll' as const, text: `${x.label}: ${x.total}`, at: r.state.clock.now, roll: { label: x.label, total: x.total, detail: x.detail, nat: null, ...(x.physical ? { physical: true } : {}) } })),
     ];
     this.log(entries);
-    for (const x of r.rolls) this.pushTray({ label: x.label, spec: '', total: x.total, detail: x.detail, nat: null, mode: 'normal', physical: false, crit: false });
     // One toast per action: what happened, then the rule it triggers.
     if (!opts.inline) {
       const said = opts.quiet ? '' : r.events.map(e => e.text).slice(0, 2).join(' ') || label;
@@ -372,7 +452,10 @@ export class Game {
   undo(): void {
     const last = this.undoStack.pop();
     if (!last) return;
-    this.redoStack.push({ state: this.state(), label: last.label });
+    this.redoStack.push({ action: last.action, state: this.state(), label: last.label, resolving: this.resolving(), flashCheck: this.flashCheck() });
+    this.resolving.set(last.resolving);
+    this.flashCheck.set(last.flashCheck);
+    this.cancelPhysical();
     this.state.set({ ...last.state, notes: this.state().notes });
     this.syncUndo();
     this.log([{ kind: 'edit', text: `Undid: ${last.label}`, at: last.state.clock.now }]);
@@ -382,7 +465,10 @@ export class Game {
   redo(): void {
     const next = this.redoStack.pop();
     if (!next) return;
-    this.undoStack.push({ state: this.state(), label: next.label });
+    this.undoStack.push({ action: next.action, state: this.state(), label: next.label, resolving: this.resolving(), flashCheck: this.flashCheck() });
+    this.resolving.set(next.resolving);
+    this.flashCheck.set(next.flashCheck);
+    this.cancelPhysical();
     this.state.set({ ...next.state, notes: this.state().notes });
     this.syncUndo();
     this.log([{ kind: 'edit', text: `Redid: ${next.label}`, at: this.state().clock.now }]);
@@ -391,9 +477,8 @@ export class Game {
 
   private syncUndo(): void {
     this.toasts.update(list => list.filter(t => !t.undo));
-    this.canUndo.set(this.undoStack.length > 0);
+    this.lastStep.set(this.undoStack.at(-1));
     this.canRedo.set(this.redoStack.length > 0);
-    this.undoLabel.set(this.undoStack.at(-1)?.label ?? null);
   }
 
   private ensureSession(): void {
@@ -467,10 +552,20 @@ export class Game {
 
   renameSession(n: number, title: string): void { this.journal.set(renameSession(this.journal(), n, title)); }
 
+  logNote(note: string): void {
+    const text = note.trim();
+    if (!text || text.length > 500) return;
+    this.ensureSession();
+    this.log([{ kind: 'memo', text, at: this.now() }]);
+    if (this.overlay()?.kind !== 'notes') this.toast('Added to the session journal.', 'good', false, 2500);
+  }
+
   log(entries: NewEntry[]): void {
     if (!entries.length) return;
     const round = this.state().combat?.round ?? 0;
     this.journal.set(append(this.journal(), round >= 1 ? entries.map(e => ({ round, ...e })) : entries, new Date()));
+    // Publish the action and roll before another window can act on the previous frame.
+    untracked(() => this.persist(false));
   }
 
   private touchProfile(): void {
@@ -493,6 +588,7 @@ export class Game {
     const c = this.state().combat;
     const label = kind === 'action' ? 'Action' : kind === 'bonus' ? 'Bonus action' : 'Reaction';
     if (!c) { this.toast(`${label}s are tracked in combat. Start combat from the Play board.`, 'info', false); return; }
+    if (c.surprised || this.incapacitated() || (!c.turn && kind !== 'reaction')) return;
     if (c[kind]) this.act({ type: 'editTurn', field: kind, used: false }, { label: `${label} restored` });
     else this.act({ type: 'useTurn', kind, label: 'Something else' }, { label: `${label} spent` });
   }
@@ -500,13 +596,32 @@ export class Game {
   damage(amount: number, source?: string): boolean { return amount > 0 && this.act({ type: 'damage', amount, ...(source ? { source } : {}) }); }
   heal(amount: number, source?: string): boolean { return amount > 0 && this.act({ type: 'heal', amount, ...(source ? { source } : {}) }); }
 
-  /** Roll a concentration save for the oldest pending DC and resolve it. */
   /** d20 + bonus, plus the dice and flat bonuses effects add to this roll (Bless +1d4, cover +2). */
   d20Spec(bonus: number, advice?: RollAdvice): string {
-    const extra = (advice?.bonuses ?? []).map(b => /^[+-]/.test(b.add) ? b.add : `+${b.add}`).join('');
+    const extra = rollExtras(advice);
     return `1d20${bonus >= 0 ? '+' : ''}${bonus}${extra}`;
   }
 
+  /** Use the same effects for spell and cannon attacks from any board. */
+  attackRoll(base: string, melee = false): Pick<RollRequest, 'spec' | 'mode'> {
+    const advice = rollAdvice(this.state(), melee ? 'attack' : 'ranged-attack');
+    return { spec: base + rollExtras(advice), ...(this.rollMode() === 'normal' ? { mode: advice.mode } : {}) };
+  }
+
+  /** All three ways to leave a short rest resolve the song and the transition as one undoable action. */
+  moveOn(action: Extract<Action, { type: 'finishRest' | 'advance' | 'startCombat' }>, after?: () => void): void {
+    const rest = this.state().rest;
+    const finish = (songFace?: number) => {
+      const label = !rest ? undefined : action.type === 'advance' ? 'Finish rest and advance ' + formatDuration(action.seconds)
+        : action.type === 'startCombat' ? 'Finish rest and start combat' : 'Finish short rest';
+      if (this.act({ ...action, songFace }, { label })) after?.();
+    };
+    if (rest?.song && rest.spent && !rest.songUsed && this.settings().physical) {
+      this.roll({ label: 'Song of Rest', spec: rest.song, requireFaces: true, engineFace: true, then: r => finish(r.total) });
+    } else finish();
+  }
+
+  /** Roll a concentration save for the oldest pending DC and resolve it. */
   rollConcSave(): void {
     const dc = this.state().concSaves[0];
     if (dc === undefined) return;
@@ -534,25 +649,31 @@ export class Game {
     });
   }
 
-  rollDeathSave(): void {
+  rollDeathSave(manual = false): void {
+    if (!this.deathSaveDue()) return;
     const advice = rollAdvice(this.state(), 'death');
     // Bless and the like add a die; the engine adds the flat save bonus itself.
-    const dice = advice.bonuses.map(b => /^[+-]/.test(b.add) ? b.add : `+${b.add}`).join('');
+    const dice = rollExtras(advice);
     this.roll({
-      label: 'Death save', spec: `1d20${dice}`, mode: advice.mode,
+      label: 'Death save', spec: `1d20${dice}`, requireFaces: true,
+      ...(this.rollMode() === 'normal' ? { mode: advice.mode } : {}),
       then: r => this.act({ type: 'deathSave', natural: r.d20 ?? r.total, ...(dice ? { bonus: r.total - (r.d20 ?? r.total) } : {}) }),
-    });
+    }, manual);
   }
 
   // ── Rolling ─────────────────────────────────────────────────────
 
   /** Roll with the tray's mode. With physical dice on, asks for the faces instead and returns null. */
-  roll(req: RollRequest): RollResult | null {
+  roll(req: RollRequest, manual = false): RollResult | null {
+    if (this.pendingPhysical()) return null;
     const mode = isD20Spec(req.spec) ? req.mode ?? this.rollMode() : 'normal';
-    if (this.settings().physical) { this.pendingPhysical.set({ ...req, mode }); return null; }
+    if ((manual || this.settings().physical) && parseSpec(req.spec)?.terms.length) {
+      this.pendingPhysical.set({ ...req, mode, undoStep: req.undoAction ? this.lastStep() : undefined });
+      return null;
+    }
     const r = roll(req.spec, { mode, crit: req.crit });
     if (!r) { this.toast(`Can’t roll “${req.spec}”.`, 'bad', false); return null; }
-    this.recordRoll(req.label, r);
+    this.recordRoll(req, r);
     req.then?.(r);
     if (mode !== 'normal' && !req.mode) this.rollMode.set('normal');
     return r;
@@ -562,30 +683,40 @@ export class Game {
   submitPhysical(text: string): boolean {
     const req = this.pendingPhysical();
     if (!req) return false;
-    const t = text.trim();
-    let r: RollResult | null = null;
-    if (/^=\s*[+-]?\d+$/.test(t)) r = physicalTotal(req.spec, Number(t.slice(1)));
-    else r = scorePhysical(req.spec, t.split(/[\s,]+/).filter(Boolean).map(Number), { mode: req.mode, crit: req.crit });
-    if (!r) { this.toast(`Enter the faces for ${req.spec}${req.mode && req.mode !== 'normal' ? ' (both d20s)' : ''}, or “=total”.`, 'bad', false); return false; }
+    const { result: r } = readPhysical(req, text);
+    if (!r) return false;
     this.pendingPhysical.set(null);
-    this.recordRoll(req.label, r);
-    req.then?.(r);
     if (req.mode !== 'normal') this.rollMode.set('normal');
+    if (!req.engineFace) this.recordRoll(req, r);
+    req.then?.(r);
     return true;
+  }
+
+  undoPhysical(): void {
+    if (this.physicalUndo()) this.undo();
+  }
+
+  skipPhysical(): void {
+    const paid = this.pendingPhysical()?.undoAction;
+    this.cancelPhysical();
+    if (paid) this.toast(paid === 'combat start' ? 'Combat started without initiative.' : 'Roll skipped. Your action still counts.', 'info', false, 3000);
   }
 
   cancelPhysical(): void { this.pendingPhysical.set(null); }
 
-  private recordRoll(label: string, r: RollResult): void {
-    const tray: Omit<TrayRoll, 'id'> = { label, spec: r.spec, total: r.total, detail: r.detail, nat: r.d20, mode: r.mode, physical: r.physical, crit: r.crit };
-    this.pushTray(tray);
+  private recordRoll(req: RollRequest, r: RollResult): void {
+    const { label, card } = req;
+    const roll = { label, total: r.total, detail: r.detail, nat: r.d20, spec: r.spec, mode: r.mode, physical: r.physical, crit: r.crit };
     if (r.dice.length) this.dice.set(countFaces(this.dice(), r));
     this.ensureSession();
-    this.log([{ kind: 'roll', text: `${label}: ${r.total}`, at: this.now(), roll: { label, total: r.total, detail: r.detail, nat: r.d20 } }]);
-  }
-
-  private pushTray(t: Omit<TrayRoll, 'id'>): void {
-    this.tray.update(list => [{ ...t, id: this.seq++ }, ...list].slice(0, 20));
+    this.log([{ kind: 'roll', text: label + ': ' + r.total, at: this.now(), roll }]);
+    const current = this.resolving();
+    if (card && current?.key === card.key) {
+      const { total, detail, d20, crit } = r;
+      this.resolving.set(card.step === 'hit'
+        ? { ...current, hit: { total, detail, d20 }, damage: undefined }
+        : { ...current, damage: { total, detail, crit: !!req.crit || crit } });
+    }
   }
 
   // ── Toasts ──────────────────────────────────────────────────────
@@ -626,6 +757,7 @@ export class Game {
   }
 
   go(screen: Screen, focusId?: string): void {
+    if (screen === 'library') this.cancelPhysical();
     if (this.screen() !== screen) {
       this.backStack.update(stack => [...stack.slice(-29), this.screen()]);
       this.forwardStack.set([]);
@@ -752,7 +884,10 @@ export class Game {
   resetCharacter(): void {
     const def = this.def();
     const cur = this.state();
-    this.undoStack.push({ state: cur, label: `Reset ${def.short}` });
+    this.undoStack.push({ state: cur, label: `Reset ${def.short}`, resolving: this.resolving(), flashCheck: this.flashCheck() });
+    this.resolving.set(null);
+    this.flashCheck.set(null);
+    this.cancelPhysical();
     this.redoStack = [];
     this.state.set({ ...fresh(def, this.n().sanityMax), clock: { ...cur.clock }, notes: cur.notes });
     this.syncUndo();

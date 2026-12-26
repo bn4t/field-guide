@@ -1,13 +1,14 @@
 import { sessionSeconds } from '../../engine/journal';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { DestroyRef } from '@angular/core';
+import { Toasts } from './toasts';
 import { Game, SCREENS } from '../game/game';
 import { Icon, MOD_KEY, ago } from '../ui/ui';
 
 @Component({
   selector: '[fg-sidebar]',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon],
+  imports: [Icon, Toasts],
   host: { class: 'side' },
   template: `
     <button class="who" type="button" [title]="def().name + ' · ' + campaign() + ' — Switch game'" (click)="game.go('library')">
@@ -38,7 +39,7 @@ import { Icon, MOD_KEY, ago } from '../ui/ui';
       @for (s of screens; track s.id) {
         @if (s.id === 'journal') { <div class="nav-rule"></div> }
         <button type="button" [attr.aria-current]="game.screen() === s.id" (click)="game.go(s.id)">
-          <fg-icon [name]="s.id === 'companion' && !def().cannon ? 'music' : s.icon" />{{ s.id === 'play' && game.combat() ? (game.combat()!.round ? 'Combat · Round ' + game.combat()!.round : 'Roll initiative') : s.label(def()) }}<kbd>{{ key }}{{ s.key }}</kbd>
+          <fg-icon [name]="s.id === 'companion' && !def().cannon ? 'music' : s.icon" />{{ s.id === 'play' && game.combat() ? (game.combat()!.round ? 'Combat · Round ' + game.combat()!.round : game.combat()!.initiative === null ? 'Roll initiative' : 'Combat · waiting') : s.label(def()) }}<kbd>{{ key }}{{ s.key }}</kbd>
         </button>
       }
       <div class="nav-rule"></div>
@@ -46,13 +47,14 @@ import { Icon, MOD_KEY, ago } from '../ui/ui';
       <button type="button" (click)="game.go('library', 'fg-ally')"><fg-icon name="cog" />Party &amp; settings</button>
     </nav>
     <div class="side-tools" role="group" aria-label="Quick access">
-      <button type="button" (click)="game.go('sheet', 'fg-notes')"><fg-icon name="scroll" s />Notes</button>
+      <button type="button" (click)="game.open({ kind: 'notes' })" aria-label="Notes"><fg-icon name="scroll" s />Notes@if (game.settings().keys) {<kbd>J</kbd>}</button>
       <button type="button" (click)="game.open({ kind: 'attack' })"><fg-icon name="shield" s />I’m hit</button>
       <button type="button" (click)="game.open({ kind: 'condition' })"><fg-icon name="warn" s />Conditions</button>
       <button type="button" (click)="game.open({ kind: 'effect' })"><fg-icon name="sparkle" s />Effects</button>
       <button type="button" (click)="game.open({ kind: 'rest', rest: 'short' })"><fg-icon name="moon" s />Rest</button>
       <button type="button" (click)="game.open({ kind: 'time' })"><fg-icon name="clock" s />Time</button>
     </div>
+    @if (game.settings().sidebar) { <fg-toasts /> }
     @if (recent().length) { <div class="recent">
       <div class="side-h">Recent<button class="ib" type="button" title="Session journal" aria-label="Session journal" (click)="game.go('journal')"><fg-icon name="scroll" s /></button></div>
       @for (r of recent(); track r.id) {

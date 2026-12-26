@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Game } from '../../game/game';
 import { Icon } from '../../ui/ui';
 import { combatClock } from './format';
@@ -15,24 +15,34 @@ import { probe } from './probe';
   host: { class: 'init', 'aria-label': 'Combat' },
   template: `
     @if (game.combat(); as c) {
-      <span class="rnd">{{ c.round ? 'Round ' + c.round : 'Combat' }} <span>· {{ c.round ? combatClock(c.round) + ' in' : 'before your first turn' }}</span></span>
-      <span class="ic" [class.now]="c.turn" [title]="c.initiative === null ? 'Initiative not set yet' : 'Your initiative'">
-        @if (game.edit()) {
-          <input class="edit-num ini-edit" type="number" [value]="c.initiative ?? ''" aria-label="Initiative" (change)="setInit($event)">
-        } @else { <b>{{ c.initiative ?? '–' }}</b> }
-        {{ game.def().short }}{{ c.turn ? '' : ' · waiting' }}
-      </span>
+      <span class="rnd"><fg-icon name="swords" />{{ c.round ? 'Round ' + c.round : 'Combat' }}</span>
+      @if (c.round) { <span class="elapsed num" title="Time in combat"><fg-icon name="clock" s />{{ combatClock(c.round) }}</span> }
+      @if (game.edit() || c.initiative !== null) {
+        <span class="initiative">Initiative
+          @if (game.edit()) {
+            <input class="edit-num ini-edit" type="number" [value]="c.initiative ?? ''" aria-label="Initiative" (change)="setInit($event)">
+          } @else { <b class="num">{{ c.initiative }}</b> }
+        </span>
+      }
       @if (c.surprised) { <span class="ic foe" title="No movement or actions on your first turn, no reactions until it ends"><b>!</b>Surprised</span> }
       @if (c.disengage) { <span class="ic"><b><fg-icon name="check" s /></b>Disengaged</span> }
       @if (c.dash) { <span class="ic"><b><fg-icon name="check" s /></b>Dashed</span> }
       <span class="init-sp"></span>
-      <button class="btn ghost init-end" type="button" title="Ends initiative; time moves freely again" (click)="game.act({ type: 'endCombat' })"><fg-icon name="x" s />End combat</button>
+      @if (confirming()) {
+        <span class="end-confirm" (keydown.escape)="confirming.set(false)">
+          <button class="btn init-end" type="button" (click)="confirming.set(false)">Keep fighting</button>
+          <button class="btn danger init-end" type="button" (click)="game.act({ type: 'endCombat' })">Confirm end</button>
+        </span>
+      } @else {
+        <button class="btn ghost init-end" type="button" (click)="confirming.set(true)"><fg-icon name="x" s />End combat</button>
+      }
     }
   `,
 })
 export class CombatBar {
   protected readonly game = inject(Game);
   protected readonly combatClock = combatClock;
+  protected readonly confirming = signal(false);
 
   protected setInit(e: Event): void {
     const v = Number((e.target as HTMLInputElement).value);

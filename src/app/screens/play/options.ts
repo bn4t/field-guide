@@ -13,7 +13,7 @@ import {
   rollAdvice, toolsReady,
 } from '../../../engine/derive';
 import { CharacterState } from '../../../engine/state';
-import { Game } from '../../game/game';
+import { Game, Resolving, RollRequest } from '../../game/game';
 import { conditionName, d20Text, holderOf, left, rechargeText, stripTiming, useTimeTag } from './format';
 import { Probe, probe } from './probe';
 
@@ -51,12 +51,10 @@ export interface Opt {
   flag?: string;
   /** Just used: stays first with its follow-up rolls. */
   resolving?: boolean;
+  result?: Resolving;
   /** Put a used card away (its follow-up rolls are done). */
   done?: () => void;
 }
-
-/** The card the player just used, so its rolls stay at hand. */
-export interface Resolving { key: string; slot?: number; target?: 'self' | 'other'; total?: number }
 
 export interface OptCtx {
   game: Game;
@@ -77,7 +75,19 @@ export function buildOptions(x: OptCtx): GroupedOpt[] {
   const out: GroupedOpt[] = [];
   const add = (category: GroupedOpt['category'], opt: Opt | null) => {
     if (!opt) return;
-    if (opt.resolving) opt.done = () => x.resolve(null);
+    if (opt.resolving) {
+      opt.done = () => x.resolve(null);
+      // The cost was paid already. A second attack being illegal doesn't block its damage roll.
+      opt.off = null;
+      if (opt.note?.tone === 'warn') opt.note = null;
+      const result = x.resolving;
+      if (result?.hit || result?.damage) {
+        opt.result = result;
+        opt.note = null;
+      } else if (category === 'attacks') {
+        opt.note = { tone: 'good', icon: 'check', text: 'Roll damage on a hit, or choose Done on a miss.' };
+      }
+    }
     out.push({ ...opt, category });
   };
   for (const sp of castable(x.def, x.s)) add('spells', spellOpt(x, sp));
@@ -121,10 +131,30 @@ const byScore = (a: Opt, b: Opt) => Number(!!b.resolving) - Number(!!a.resolving
 
 // ── Shared helpers ────────────────────────────────────────────────
 
-function roll(game: Game, label: string, spec: string, opts: { crit?: boolean; mode?: 'advantage' | 'disadvantage' | 'normal'; then?: (total: number) => void } = {}): void {
-  // The engine's advice (prone, poisoned…) only applies when the tray is on Normal.
-  const mode = opts.mode && opts.mode !== 'normal' && game.rollMode() === 'normal' ? opts.mode : undefined;
-  game.roll({ label, spec, ...(opts.crit ? { crit: true } : {}), ...(mode ? { mode } : {}), ...(opts.then ? { then: (r) => opts.then!(r.total) } : {}) });
+/** Rerolls change only this card. A critical hit doubles the damage dice, never the modifier. */
+function strikeButtons(game: Game, card: Resolving, name: string, hit: Pick<RollRequest, 'spec' | 'mode'> | null,
+                       damage: string | null, allowCrit = true, damageLabel = name + ' · damage'): OptBtn[] {
+  const key = card.key;
+  const btns: OptBtn[] = [];
+  if (hit) btns.push({
+    label: card.hit ? 'Reroll attack' : 'To hit', x: d20TextFromSpec(hit.spec),
+    run: () => game.roll({ label: name + ' · to hit', ...hit, card: { key, step: 'hit' } }),
+  });
+  if (damage) {
+    const crit = !!hit && allowCrit;
+    const miss = card.hit?.d20 === 1;
+    const critical = crit && card.hit?.d20 === 20;
+    const next = !miss && !card.damage;
+    const deal = (double: boolean) => game.roll({
+      label: damageLabel + (double ? ' (crit)' : ''), spec: damage, crit: double, card: { key, step: 'damage' },
+    });
+    btns.push({ label: card.damage ? 'Reroll damage' : 'Damage', x: damage, pri: next && !critical, run: () => deal(false) });
+    if (crit) btns.push({
+      label: card.damage ? 'Reroll crit' : 'Crit', pri: next && critical, title: 'Double the damage dice (' + damage + '), add the modifier once',
+      run: () => deal(true),
+    });
+  }
+  return btns;
 }
 
 const timeTag = (t: SpellDef['time'], secs?: number) => t === 'minute' ? formatDuration(secs ?? MINUTE) : useTimeTag(t);
@@ -144,8 +174,7 @@ function concConflict(def: CharacterDef, s: CharacterState, act: { push?: number
   return text ? { tone: 'warn', icon: 'warn', text } : null;
 }
 
-/** Where a one- or two-handed item could be drawn, if anywhere. */
-/** Draw an attack's weapon: into a free hand, else as a switch for what's held (one free interaction per turn). */
+/** Draw an item: into a free hand, else as a switch for what's held (one free interaction per turn). */
 function drawAction(def: CharacterDef, s: CharacterState, itemId: string): Action | null {
   const item = handItem(def, s, itemId);
   if (!item) return null;
@@ -157,6 +186,24 @@ function drawAction(def: CharacterDef, s: CharacterState, itemId: string): Actio
   return side ? { type: 'equip', hand: side, item: itemId, swap: true } : null;
 }
 
+
+/** Offer an explicit, undoable shortcut out of combat. Never silently replace a focus. */
+function toolButton(x: OptCtx): OptBtn {
+  const { def, s, game } = x;
+  if (x.mode === 'explore') {
+    for (const item of def.handItems.filter(i => i.cannonTool && i.tool)) {
+      const draw = drawAction(def, s, item.id);
+      if (draw?.type !== 'equip' || !probe(def, s, draw).ok) continue;
+      const replaced = handItem(def, s, s.hands[draw.hand]);
+      return {
+        label: (replaced ? 'Swap to ' : 'Equip ') + item.label.toLowerCase(), icon: 'hand', pri: true,
+        title: replaced ? 'Replaces ' + replaced.label + ' in your ' + draw.hand + ' hand' : 'Draw into your ' + draw.hand + ' hand',
+        run: () => game.act(draw),
+      };
+    }
+  }
+  return { label: 'Choose tools', icon: 'hand', run: () => game.go('satchel') };
+}
 
 // ── Spells ────────────────────────────────────────────────────────
 
@@ -178,7 +225,7 @@ function spellOpt(x: OptCtx, sp: SpellDef): Opt | null {
 
   const max = hpMax(def, s);
   const hurt = s.hp > 0 && s.hp <= max / 2;
-  const slot = sp.level && !ritual ? lowestSlot(s, sp.level) : null;
+  const slot = sp.level && !ritual ? resolving?.slot ?? lowestSlot(s, sp.level) : null;
   const target = sp.targets ? 'other' as const : undefined;
   const p = probe(def, s, { type: 'cast', spell: sp.name, ...(slot ? { slot } : {}), ...(ritual ? { ritual: true } : {}), ...(target ? { target } : {}) });
   const wand = firearmDie(def, s, sp);
@@ -187,7 +234,7 @@ function spellOpt(x: OptCtx, sp: SpellDef): Opt | null {
   let note: OptNote | null = null;
   const conflict = concConflict(def, s, { push: sp.push, damaging });
   // Mid-resolution the probe reflects the state after the cast (e.g. the bonus-action spell rule), so say what's next instead.
-  if (resolving) note = { tone: 'good', icon: 'check', text: heals ? 'Cast. Roll the healing below, then apply it' : 'Cast. Roll it below' };
+  if (resolving) note = { tone: 'good', icon: 'check', text: heals ? 'Roll healing for ' + (resolving.target === 'self' ? 'yourself' : 'your ally') : sp.attack ? 'Roll damage on a hit, or choose Done on a miss.' : 'Cast. Resolve the effect below.' };
   else if (!p.ok) note = offNote(def, s, p);
   else if (sp.conc && s.conc) note = { tone: 'conc', icon: 'warn', text: s.conc.readied ? `Drops your readied ${s.conc.spell}` : `Ends ${s.conc.spell}: one concentration spell at a time` };
   else if (conflict) note = conflict;
@@ -228,11 +275,13 @@ function spellOpt(x: OptCtx, sp: SpellDef): Opt | null {
 
   const castWith = (t?: 'self' | 'other'): boolean => {
     const used = slot ?? 0;
+    // Casting can remove an effect that applied to this first attack.
+    const atk = rollsAt(used || Math.max(1, sp.level)).find(r => r.kind === 'attack');
+    const hit = atk && sp.attack ? game.attackRoll(atk.spec, sp.range === 'Touch') : null;
     const ok = game.act({ type: 'cast', spell: sp.name, ...(used ? { slot: used } : {}), ...(ritual ? { ritual: true } : {}), ...(t ? { target: t } : {}) });
     if (!ok) return false;
-    if (sp.rolls || (t === 'self' && cures.length)) x.resolve({ key, slot: used || Math.max(1, sp.level), ...(t ? { target: t } : {}) });
-    const atk = rollsAt(used || Math.max(1, sp.level)).find(r => r.kind === 'attack');
-    if (atk && sp.attack) roll(game, `${sp.name} · to hit`, atk.spec, { mode: rollAdvice(s, sp.range === 'Touch' ? 'attack' : 'ranged-attack').mode });
+    if (sp.rolls || (t === 'self' && cures.length)) x.resolve({ key, wand, slot: used || Math.max(1, sp.level), ...(t ? { target: t } : {}) });
+    if (hit) game.roll({ label: sp.name + ' · to hit', ...hit, undoAction: 'cast', card: { key, step: 'hit' } });
     return true;
   };
 
@@ -241,7 +290,7 @@ function spellOpt(x: OptCtx, sp: SpellDef): Opt | null {
   else if (!p.ok) btns = focusReady(def, s) && p.code !== 'needs-free-hand'
     ? [{ label: 'Open in Spellbook', icon: 'arrow', ghost: true, title: 'Read why, and cast it from the spellbook when it’s possible', run: () => game.openSpell(sp.name) }]
     : [{ label: 'Inventory & hands', icon: 'hand', run: () => game.go('satchel') }];
-  else if (sp.rays) btns = [{ label: 'Cast and resolve rays', icon: 'sparkle', pri: true, title: 'Opens the spellbook’s ray-by-ray resolver', run: () => game.openSpell(sp.name) }];
+  else if (sp.rays) btns = [{ label: 'Open in Spellbook', icon: 'sparkle', pri: true, title: 'Opens the spellbook’s ray-by-ray resolver', run: () => game.openSpell(sp.name) }];
   else if (mode === 'react' && sp.acBonus) btns = [{ label: 'An attack hits me', icon: 'shield', pri: true, title: 'Opens the incoming-attack sheet (H)', run: () => game.open({ kind: 'attack' }) }];
   else if (sp.targets === 'self-or-other') {
     // The default target follows the note: you when you're the one hurt or have a condition it ends.
@@ -254,7 +303,7 @@ function spellOpt(x: OptCtx, sp: SpellDef): Opt | null {
     const atk = rollsAt(slot ?? Math.max(1, sp.level)).find(r => r.kind === 'attack');
     btns = [{
       label: ritual ? 'Cast as a ritual' : sp.attack && atk ? 'Cast · to hit' : 'Cast',
-      ...(sp.attack && atk ? { x: d20TextFromSpec(atk.spec) } : {}),
+      ...(sp.attack && atk ? { x: d20TextFromSpec(game.attackRoll(atk.spec, sp.range === 'Touch').spec) } : {}),
       icon: sp.attack ? 'dice' : 'sparkle', pri: true,
       run: () => castWith(sp.targets === 'other' ? 'other' : undefined),
     }];
@@ -272,17 +321,12 @@ const d20TextFromSpec = (spec: string) => spec.replace(/^1d20/, 'd20').replace(/
 function spellRolls(x: OptCtx, sp: SpellDef, r: Resolving, cures: Condition[]): OptBtn[] {
   const { def, s, game } = x;
   const rolls = sp.rolls?.(r.slot ?? Math.max(1, sp.level)) ?? [];
-  const wand = firearmDie(def, s, sp);
-  const btns: OptBtn[] = [];
+  const wand = r.wand;
   const atk = rolls.find(k => k.kind === 'attack');
   const dmg = rolls.find(k => k.kind === 'damage');
-  if (atk) btns.push({ label: 'To hit', x: d20TextFromSpec(atk.spec), run: () => roll(game, `${sp.name} · to hit`, atk.spec, { mode: rollAdvice(s, 'ranged-attack').mode }) });
-  if (dmg) {
-    const spec = wand ? `${dmg.spec}+${wand}` : dmg.spec;
-    const label = `${sp.name} · damage${wand ? ' + wand' : ''}`;
-    btns.push({ label: 'Damage', x: spec, pri: true, run: () => roll(game, label, spec) });
-    if (atk) btns.push({ label: 'Crit', title: `Critical hit: every damage die doubled (${spec})`, run: () => roll(game, `${label} (crit)`, spec, { crit: true }) });
-  }
+  const btns = strikeButtons(game, r, sp.name,
+    atk ? game.attackRoll(atk.spec, sp.range === 'Touch') : null,
+    dmg ? dmg.spec + (wand ? '+' + wand : '') : null, true, sp.name + ' · damage' + (wand ? ' + wand' : ''));
   for (const k of rolls) {
     if (k === atk || k === dmg || k.kind === 'damage') continue;
     if (k.kind === 'heal') {
@@ -290,8 +334,8 @@ function spellRolls(x: OptCtx, sp: SpellDef, r: Resolving, cures: Condition[]): 
       const cannon = k.cannon && !!s.cannon;
       btns.push({
         label: self ? 'Heal me' : k.label, x: k.spec, pri: true, icon: 'heart',
-        run: () => roll(game, `${sp.name} · ${k.label.toLowerCase()}`, k.spec, {
-          then: total => {
+        run: () => game.roll({ label: `${sp.name} · ${k.label.toLowerCase()}`, spec: k.spec,
+          then: ({ total }) => {
             if (self) game.heal(total, sp.name);
             else if (cannon) game.act({ type: 'healCannon', amount: total });
             x.resolve(null);
@@ -300,7 +344,7 @@ function spellRolls(x: OptCtx, sp: SpellDef, r: Resolving, cures: Condition[]): 
       });
     } else {
       const short = k.kind === 'check' ? 'Check' : k.kind === 'save' ? 'Save' : k.kind === 'temp' ? 'Temp HP' : k.kind === 'attack' ? 'To hit' : k.label;
-      btns.push({ label: short, x: d20TextFromSpec(k.spec), title: k.label, run: () => roll(game, `${sp.name} · ${k.label.toLowerCase()}`, k.spec) });
+      btns.push({ label: short, x: d20TextFromSpec(k.spec), title: k.label, run: () => game.roll({ label: `${sp.name} · ${k.label.toLowerCase()}`, spec: k.spec }) });
     }
   }
   if (r.target === 'self') for (const c of cures) {
@@ -318,17 +362,18 @@ function attackOpt(x: OptCtx, at: AttackDef): Opt | null {
   const key = `attack:${at.id}`;
   const resolving = x.resolving?.key === key;
   const inHand = !at.requires || holds(s, at.requires);
-  if (opportunity && !inHand) return null;
+  if (opportunity && !inHand && !resolving) return null;
   // An unarmed strike for 0 damage (1 + a negative STR modifier) is a last resort, not an option to pitch.
   const zero = !!at.unarmed && damageSpec(def, at) === '0';
-  if (zero && opportunity && def.attacks.some(a => a !== at && a.melee && !a.unarmed && (!a.requires || holds(s, a.requires)))) return null;
+  if (zero && opportunity && !resolving && def.attacks.some(a => a !== at && a.melee && !a.unarmed && (!a.requires || holds(s, a.requires)))) return null;
   const p = probe(def, s, { type: 'attack', attack: at.id, ...(opportunity ? { opportunity: true } : {}) });
   const draw = !inHand && at.requires ? drawAction(def, s, at.requires) : null;
   const drawProbe = draw ? probe(def, s, draw) : null;
+  // A free draw doesn't imply there is still an attack (or ammunition) left.
+  const afterDraw = drawProbe?.ok ? probe(def, drawProbe.state, { type: 'attack', attack: at.id }) : null;
   const bonus = attackBonus(def, at);
   const dmg = damageSpec(def, at);
   const advice = rollAdvice(s, at.melee ? 'attack' : 'ranged-attack');
-  const hit = game.d20Spec(bonus, advice);
   // A thrown weapon (a dagger) can also be thrown: a ranged attack, and it leaves your hand.
   const throwable = !opportunity && inHand && (at.properties ?? []).includes('thrown');
   const throwAdvice = throwable ? rollAdvice(s, 'ranged-attack') : null;
@@ -337,7 +382,8 @@ function attackOpt(x: OptCtx, at: AttackDef): Opt | null {
   const ammo = at.ammo ? def.resources.find(r => r.id === at.ammo) : undefined;
 
   let note: OptNote;
-  if (!inHand) note = drawProbe?.ok
+  if (afterDraw && !afterDraw.ok) note = offNote(def, s, afterDraw);
+  else if (!inHand) note = drawProbe?.ok
     ? { tone: 'warn', icon: 'hand', text: draw && draw.type === 'equip' && draw.swap
         ? `Not in hand: switch for ${handItem(def, s, s.hands[draw.hand])?.label ?? 'what you hold'} first (your free switch)`
         : `Not in hand: draw it first${def.houseRules.freeDrawStow ? ' (free draw)' : ' (object interaction)'}` }
@@ -350,24 +396,23 @@ function attackOpt(x: OptCtx, at: AttackDef): Opt | null {
 
   let score = 10 + bonus - (at.unarmed ? 25 : 0) - (zero ? 20 : 0) - (inHand ? 0 : 15) + (opportunity ? 15 : 0);
   if (advice.disadvantage.length) score -= 6;
-  const usable = inHand ? p.ok : !!drawProbe?.ok;
+  const usable = inHand ? p.ok : !!afterDraw?.ok;
   if (!usable && !resolving) score += OFF;
 
   const attack = (thrown = false) => {
     if (!game.act({ type: 'attack', attack: at.id, ...(opportunity ? { opportunity: true } : {}), ...(thrown ? { thrown: true } : {}) })) return;
-    x.resolve({ key });
+    x.resolve({ key, thrown });
     const a = thrown ? throwAdvice! : advice;
-    roll(game, `${at.name} · ${thrown ? 'thrown, ' : ''}to hit`, game.d20Spec(bonus, a), { mode: a.mode });
+    game.roll({ label: at.name + (thrown ? ' · thrown, to hit' : ' · to hit'), spec: game.d20Spec(bonus, a),
+      ...(game.rollMode() === 'normal' ? { mode: a.mode } : {}), undoAction: 'attack', card: { key, step: 'hit' } });
   };
 
   let btns: OptBtn[];
-  if (resolving) btns = [
-    { label: 'To hit', x: d20Text(bonus), run: () => roll(game, `${at.name} · to hit`, hit, { mode: advice.mode }) },
-    { label: 'Damage', x: dmg, pri: true, run: () => roll(game, `${at.name} · damage`, dmg) },
-    ...(at.unarmed ? [] : [{ label: 'Crit', title: `Critical hit: every damage die doubled (${dmg})`, run: () => roll(game, `${at.name} · damage (crit)`, dmg, { crit: true }) }]),
-    // Extra Attack: the same Attack action has more attacks in it.
-    ...(more > 0 && p.ok ? [{ label: `Attack again (${more} left)`, icon: 'dice', run: () => attack() }] : []),
-  ];
+  if (resolving) {
+    const melee = !!at.melee && !x.resolving?.thrown;
+    btns = strikeButtons(game, x.resolving!, at.name, game.attackRoll(d20Text(bonus), melee), dmg, !at.unarmed);
+    if (more > 0 && p.ok) btns.push({ label: 'Attack again (' + more + ' left)', icon: 'dice', run: () => attack() });
+  }
   else if (!inHand) btns = drawProbe?.ok && draw
     ? [{ label: 'Draw', icon: 'hand', pri: true, run: () => { game.act(draw); } }]
     : [{ label: 'Inventory & hands', icon: 'hand', run: () => game.go('satchel') }];
@@ -380,7 +425,7 @@ function attackOpt(x: OptCtx, at: AttackDef): Opt | null {
     key, title: at.name, tag: opportunity ? 'Reaction' : 'Action', tone: opportunity ? 'react' : 'acc',
     meta: [at.range, at.damageType, ...(ammo ? [`${s.resources[ammo.id] ?? 0} ${ammo.short} left`] : [])].join(' · '),
     spec: `${d20Text(bonus)} → ${dmg} ${at.damageType}`, note, btns, score,
-    off: usable ? null : (inHand ? p.blockers.join(' · Also: ') : drawProbe?.error ?? 'Not in hand'), economy: opportunity ? 'reaction' : 'action', resolving,
+    off: usable ? null : (inHand ? p.blockers.join(' · Also: ') : afterDraw?.error ?? drawProbe?.error ?? 'Not in hand'), economy: opportunity ? 'reaction' : 'action', resolving,
   };
 }
 
@@ -388,26 +433,23 @@ function attackOpt(x: OptCtx, at: AttackDef): Opt | null {
 function offhandOpt(x: OptCtx, at: AttackDef): Opt | null {
   const { def, s, game } = x;
   const c = s.combat;
-  if (!c?.lightAttack || !at.melee || !(at.properties ?? []).includes('light') || !at.requires || !holds(s, at.requires)) return null;
-  const p = probe(def, s, { type: 'attack', attack: at.id, offhand: true });
-  if (!p.ok && p.code !== 'used:bonus') return null;
   const key = `offhand:${at.id}`;
   const resolving = x.resolving?.key === key;
+  if (!resolving && (!c?.lightAttack || !at.melee || !(at.properties ?? []).includes('light') || !at.requires || !holds(s, at.requires))) return null;
+  const p = probe(def, s, { type: 'attack', attack: at.id, offhand: true });
+  if (!resolving && !p.ok && p.code !== 'used:bonus') return null;
   const bonus = attackBonus(def, at);
   const dmg = damageSpec(def, at, false, true);
-  const advice = rollAdvice(s, 'attack');
+  const hit = game.attackRoll(d20Text(bonus), true);
+  const name = at.name + ' · off hand';
   const run = () => {
     if (!game.act({ type: 'attack', attack: at.id, offhand: true })) return;
     x.resolve({ key });
-    roll(game, `${at.name} · off hand, to hit`, game.d20Spec(bonus, advice), { mode: advice.mode });
+    game.roll({ label: name + ', to hit', ...hit, undoAction: 'attack', card: { key, step: 'hit' } });
   };
   const btns: OptBtn[] = resolving
-    ? [
-      { label: 'To hit', x: d20Text(bonus), run: () => roll(game, `${at.name} · off hand, to hit`, game.d20Spec(bonus, advice), { mode: advice.mode }) },
-      { label: 'Damage', x: dmg, pri: true, run: () => roll(game, `${at.name} · off-hand damage`, dmg) },
-      { label: 'Crit', title: 'Critical hit: every damage die doubled', run: () => roll(game, `${at.name} · off-hand damage (crit)`, dmg, { crit: true }) },
-    ]
-    : [{ label: 'Off-hand attack', x: d20Text(bonus), icon: 'dice', pri: true, run }];
+    ? strikeButtons(game, x.resolving!, name, hit, dmg)
+    : [{ label: 'Off-hand attack', x: hit.spec, icon: 'dice', pri: true, run }];
   return {
     key, title: `${at.name}, off hand`, tag: 'Bonus action', tone: 'acc', meta: `${at.range} · ${at.damageType} · two-weapon fighting`,
     spec: `${d20Text(bonus)} → ${dmg} ${at.damageType}`, note: { tone: 'info', icon: 'info', text: 'No ability modifier on the damage unless it’s negative' },
@@ -440,8 +482,8 @@ function cannonOpts(x: OptCtx): Opt[] {
       note, score: (mode === 'explore' ? 40 : free ? 35 : 15) + (p.ok ? 0 : shortcut ? -10 : OFF),
       off: p.ok || shortcut ? null : p.error, economy: 'action',
       btns: [
-        { label: 'Build in the workshop', icon: 'cog', pri: tools, run: () => game.go('companion') },
-        ...(!tools ? [{ label: 'Inventory & hands', icon: 'hand', run: () => game.go('satchel') }] : []),
+        ...(!tools ? [toolButton(x)] : []),
+        { label: 'Workshop', icon: 'cog', pri: tools, run: () => game.go('companion') },
       ],
     }];
   }
@@ -464,7 +506,8 @@ function cannonOpts(x: OptCtx): Opt[] {
   const protector = form.id === 'protector';
   const p = probe(def, s, { type: 'activateCannon', ...(protector ? { protect: { amount: 1, self: false } } : {}) });
   const conflict = concConflict(def, s, { push: form.push, damaging: form.rolls.some(r => r.kind === 'damage') });
-  const note: OptNote = !c.inRange ? { tone: 'warn', icon: 'warn', text: `Out of range: get within ${cd.rangeFt} ft to activate it` }
+  const note: OptNote = resolving ? { tone: 'good', icon: 'check', text: form.rolls.some(r => r.kind === 'attack') ? 'Roll damage on a hit, or choose Done on a miss.' : 'Roll damage, then choose Done.' }
+    : !c.inRange ? { tone: 'warn', icon: 'warn', text: `Out of range: get within ${cd.rangeFt} ft to activate it` }
     : !p.ok ? offNote(def, s, p)
     : conflict ? conflict
     : { tone: 'good', icon: 'check', text: c.legs ? `Bonus action · it can also move ${cd.moveFt} ft` : 'Bonus action · built without legs, it stays put' };
@@ -473,7 +516,7 @@ function cannonOpts(x: OptCtx): Opt[] {
     if (!game.act({ type: 'activateCannon', ...(move ? { move: true } : {}) })) return;
     x.resolve({ key });
     const atk = form.rolls.find(r => r.kind === 'attack');
-    if (atk) roll(game, `${cd.name} · ${atk.label.toLowerCase()}`, atk.spec);
+    if (atk) game.roll({ label: cd.name + ' · ' + atk.label.toLowerCase(), ...game.attackRoll(atk.spec), undoAction: 'activation', card: { key, step: 'hit' } });
   };
   const protect = (self: boolean) => {
     // Check before rolling: the roll would be wasted if the bonus action is gone.
@@ -481,16 +524,17 @@ function cannonOpts(x: OptCtx): Opt[] {
     if (!chk.ok) { game.toast(chk.error ?? 'Not possible right now.', 'bad'); return; }
     const temp = form.rolls.find(r => r.kind === 'temp') ?? form.rolls[0];
     // Roll first: the activation needs the amount of temporary HP.
-    roll(game, `${cd.name} · ${temp.label.toLowerCase()}`, temp.spec, {
-      then: total => { game.act({ type: 'activateCannon', protect: { amount: Math.max(1, total), self } }); },
+    game.roll({ label: `${cd.name} · ${temp.label.toLowerCase()}`, spec: temp.spec,
+      then: ({ total }) => { game.act({ type: 'activateCannon', protect: { amount: Math.max(1, total), self } }); },
     });
   };
 
   let btns: OptBtn[];
-  if (resolving) btns = [...form.rolls.map((r, i) => ({
-    label: r.kind === 'attack' ? 'To hit' : r.kind === 'damage' ? 'Damage' : r.label, x: r.spec, pri: i === form.rolls.length - 1,
-    run: () => roll(game, `${cd.name} · ${r.label.toLowerCase()}`, r.spec),
-  }))];
+  if (resolving) {
+    const atk = form.rolls.find(r => r.kind === 'attack');
+    const dmg = form.rolls.find(r => r.kind === 'damage');
+    btns = strikeButtons(game, x.resolving!, form.name, atk ? game.attackRoll(atk.spec) : null, dmg?.spec ?? null);
+  }
   else if (!c.inRange) btns = [{ label: `I’m within ${cd.rangeFt} ft`, pri: true, run: () => { game.act({ type: 'cannonRange', inRange: true }); } }, workshop];
   else if (protector) btns = [
     { label: 'Activate', icon: 'cog', pri: true, title: 'You’re within 10 ft of it: you gain the temporary HP too', run: () => protect(true) },
@@ -544,11 +588,19 @@ function useOpt(x: OptCtx, r: ResourceDef, u: ResourceUseDef): Opt | null {
   const use = (io: OptInput) => {
     const target = io.text.trim();
     const ok = game.act({ type: 'useResource', resource: r.id, use: u.id, ...(target ? { target } : u.effect?.target ? { target: 'an ally' } : {}), ...(mantle && io.flag ? { includeSelf: true } : {}) });
-    if (ok && u.roll) roll(game, u.label, u.roll, { then: total => x.resolve({ key, total }) });
+    if (ok && u.roll) {
+      x.resolve({ key });
+      rollUse(true);
+    }
   };
 
+  const rollUse = (first: boolean) => {
+    if (u.roll) game.roll({ label: u.label, spec: u.roll, ...(first ? { undoAction: 'use' as const } : {}),
+      then: r => x.resolve({ key, total: r.total }) });
+  };
   const btns: OptBtn[] = resolving
     ? [
+      ...(u.roll && resolving.total === undefined ? [{ label: 'Roll', x: u.roll, pri: true, run: () => rollUse(false) }] : []),
       ...(healing && resolving.total !== undefined ? [{ label: `Heal me ${resolving.total}`, icon: 'heart', pri: true, run: () => { if (game.heal(resolving.total!, r.name)) x.resolve(null); } }] : []),
     ]
     : [{ label: u.id === r.uses[0]?.id ? u.label : 'Use', icon: r.id === 'inspiration' ? 'music' : u.roll ? 'dice' : 'sparkle', pri: true, ...(u.roll ? { x: u.roll } : {}), run: use }];
@@ -616,10 +668,10 @@ function tinkerOpts(x: OptCtx): Opt[] {
       : s.tinkered.length >= t.max ? { tone: 'info', icon: 'info', text: `The oldest ends: ${s.tinkered[0].text}` }
       : { tone: 'info', icon: 'info', text: 'One Tiny nonmagical object you touch' },
     score: 18 + (p.ok || !tools ? 0 : OFF), off: p.ok || !tools ? null : p.error, economy: 'action',
-    field: { placeholder: 'Object: property', label: 'Tiny object and its property' },
+    ...(tools ? { field: { placeholder: 'Object: property', label: 'Tiny object and its property' } } : {}),
     btns: tools
       ? [{ label: 'Tinker', icon: 'wand', pri: true, run: io => { const text = io.text.trim(); if (!text) { game.toast('Describe the Tiny object and its property first.', 'bad'); return; } game.act({ type: 'tinker', text }); } }]
-      : [{ label: 'Inventory & hands', icon: 'hand', run: () => game.go('satchel') }],
+      : [toolButton(x)],
   }];
 }
 

@@ -5,6 +5,16 @@ const t0 = new Date('2026-11-15T19:00:00Z');
 const later = (min: number) => new Date(t0.getTime() + min * 60000);
 
 describe('journal', () => {
+  it('keeps player notes separate from HP events and automatic entries after a restart', () => {
+    const j = restoreJournal(append(startSession(emptyJournal(), CLOCK_START, t0), [
+      { kind: 'memo', text: 'Took 5 damage from the trap last time.', at: CLOCK_START },
+      { kind: 'memo', text: 'Healed 7 villagers.', at: CLOCK_START },
+      { kind: 'note', text: 'Gained Inspiration.', at: CLOCK_START },
+    ], later(5)));
+    expect(j.entries.filter(e => e.kind === 'memo')).toHaveLength(2);
+    expect(recap(j, 1)).toMatchObject({ healed: 0, damageTaken: 0 });
+  });
+
   it('excludes time spent in another game across saves and repeated switches', () => {
     let j = startSession(emptyJournal(), CLOCK_START, t0);
     j = setSessionPaused(j, true, later(5).getTime());

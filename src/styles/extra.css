@@ -77,12 +77,21 @@
 /* Toast stack (undo + refusals) */
 /* Use the sidebar’s recent activity area so notifications cannot cover board actions. */
 .toasts { position: absolute; right: 12px; bottom: 12px; width: 272px; z-index: 6; display: flex; flex-direction: column; gap: 8px; align-items: stretch; pointer-events: none; }
-.body > .toasts { grid-column: 1 / 2; left: 8px; right: 8px; bottom: 80px; width: auto; max-height: calc(100% - 380px); overflow: auto; }
-.body > .toasts .utoast { flex: none; flex-wrap: wrap; gap: 6px; box-shadow: none; }
-.body > .toasts .utoast .msg { flex-basis: 110px; }
-.body > .toasts button { margin-left: auto; }
-.body:has(> .toasts .utoast) .recent { visibility: hidden; }
-.app[data-sidebar="off"] .body > .toasts { position: static; grid-column: 3; grid-row: 2; max-height: 180px; }
+.side > .toasts, .body > .toasts { position: static; width: auto; overflow: auto; }
+.side > .toasts:empty { display: none; }
+.side > .toasts { margin: auto 0 8px; min-height: 0; }
+.side > .toasts:not(:empty) ~ .recent { display: none; }
+.side > .toasts:not(:empty) ~ .side-foot { margin-top: 0; }
+.side > .toasts .utoast, .body > .toasts .utoast { flex: none; gap: 5px; box-shadow: none; padding: 7px 8px 7px 10px; }
+.toasts .utoast:not(.bad) { background: var(--a-raise); color: var(--a-ink); border: 1px solid var(--a-line2); border-left: 3px solid var(--acc); }
+.toasts .utoast:not(.bad) button { background: var(--a-panel); color: var(--acc); }
+.toasts .utoast button:hover { text-decoration: underline; }
+.side > .toasts .utoast button kbd { display: none; }
+.side > .toasts .msg { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+@media (max-height: 840px) {
+  .side > .toasts .utoast + .utoast, .side > .toasts:not(:empty) ~ .side-foot { display: none; }
+}
+.app[data-sidebar="off"] .body > .toasts { grid-column: 3; grid-row: 2; max-height: 180px; }
 .app[data-sidebar="off"] .body > .toasts:not(:empty) { margin: 8px; }
 .win > .toasts { bottom: 16px; right: 16px; width: 320px; }
 .toasts .utoast { height: auto; min-height: 36px; padding: 7px 6px 7px 12px; line-height: 1.35; }
@@ -175,12 +184,13 @@
 /* HUD window (separate always-on-top window) */
 .app.hudwin { background: transparent; }
 .app.hudwin .hud { position: absolute; inset: 0; width: auto; border-radius: 0; border: 0; box-shadow: none; background: var(--a-panel); backdrop-filter: none; display: flex; flex-direction: column; overflow: auto; }
-.app.hudwin .hud-tb { -webkit-app-region: drag; height: 34px; padding-left: 78px; }
-.app.hudwin[data-platform="web"] .hud-tb { padding-left: 10px; }
+.app.hudwin .hud-tb { -webkit-app-region: drag; height: 34px; padding-left: 10px; }
+.app.hudwin[data-platform="darwin"] .hud-tb { padding-left: 78px; }
 .app.hudwin .hud-tb button { -webkit-app-region: no-drag; }
 .app.hudwin .hud-roll-toast { margin: 0 10px 10px; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--a-raise); border: 1px solid var(--a-line); font-size: 12.5px; }
 .app.hudwin .hud-roll-toast .meta { display: grid; line-height: 1.3; min-width: 0; }
 .app.hudwin .hud-roll-toast .meta span { font: 11px var(--mono); color: var(--a-muted); }
+.hud-q input:focus-visible { outline: none; }
 .hud-q input { flex: 1; min-width: 0; background: transparent; border: 0; color: var(--a-ink); font: 12px var(--mono); outline: none; }
 
 /* Library window */
@@ -222,24 +232,17 @@
 .insp-flag { display: inline-flex; align-items: center; gap: 4px; color: var(--a-brass) !important; }
 button.comp { width: 100%; text-align: left; }
 button.comp:hover { border-color: var(--a-line2); }
-.utoast.good { background: color-mix(in srgb, var(--a-hp) 85%, var(--a-ink)); }
+
 .insp section { display: block; }
 
 /* ── Narrow board (the 1100 px minimum window): the center column queries its own width ── */
 .center { container: board / inline-size; }
-.dice.pending :is(.hist, .dset, .seg), .dice .hist:empty { display: none; }
-.phys-in input { width: 100px; color: var(--a-ink); }
-.phys-in .meta { flex: 1; }
 @container board (max-width: 780px) {
-  .dice .hist { display: none; }
   .dice { gap: 6px; }
   .dset button { min-width: 28px; }
 }
 .k-pill .kp-short { display: none; }
 @media (max-width: 1180px) { .k-pill .kp-long { display: none; } .k-pill .kp-short { display: inline; } }
-@container board (max-width: 760px) {
-  .economy { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @container board (max-width: 720px) {
   .sgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 2px; }
   .sgrid div:nth-child(3n + 1)::before { display: none; }
@@ -253,3 +256,101 @@ button.comp:hover { border-color: var(--a-line2); }
 .party { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 360px; }
 .party .chip .ib { width: 20px; height: 20px; margin-right: -6px; }
 .party .inp { width: 130px; height: 28px; }
+
+/* Dice and roll history */
+.dice { anchor-name: --dice; }
+.dice .last { min-height: 46px; padding-right: 6px; border-radius: 8px; }
+.dice .last .meta { flex: 1; }
+.dice button.last:hover { background: var(--a-panel); }
+.dice button.last > fg-icon svg { transform: rotate(180deg); color: var(--a-muted); }
+.dice .d20b span { font-size: 19px; color: var(--acc); }
+.dice .d20b svg { position: relative; z-index: 1; color: var(--acc); width: 21px; height: 21px; }
+.dice .last .meta b { font-size: 13px; }
+.dice .last .meta span { font-size: 12px; }
+.dice .seg [aria-pressed="true"] { color: var(--roll-color, var(--a-ink)); }
+.dice [data-mode="advantage"] { --roll-color: var(--a-hp); }
+.dice [data-mode="disadvantage"] { --roll-color: var(--a-danger); }
+.dice .seg:not([data-mode="normal"]) { border-color: var(--roll-color); }
+.dset { gap: 3px; }
+.dset button { background: var(--a-panel); height: 32px; font-size: 12px; color: var(--a-ink); }
+.dset button.d20 { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 45%, transparent); }
+.dset button:hover, .dset button.d20:hover { background: var(--acc); color: var(--acc-ink); }
+.roll-log {
+  position: fixed; position-anchor: --dice; margin: 0; inset: auto auto 62px calc(anchor(left) + 10px);
+  background: var(--a-panel); color: var(--a-ink); border: 1px solid var(--a-line2);
+  box-shadow: 0 14px 36px var(--a-shadow); border-radius: 12px; padding: 0 14px;
+  width: 388px; max-height: min(400px, 65vh); overflow: auto; overscroll-behavior: contain;
+}
+.log-head { position: sticky; top: 0; background: var(--a-panel); display: flex; align-items: center; justify-content: space-between; padding: 10px 0; }
+.log-head h3 { font: 18px var(--display); }
+.log-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 10px; border-top: 1px solid var(--a-line); padding: 10px 0; overflow-wrap: anywhere; }
+.log-row strong { color: var(--acc); text-align: center; font: 600 17px var(--mono); }
+.log-row p { color: var(--a-muted); font: 12px/1.5 var(--mono); }
+.dice.pending { background: var(--a-panel); border-color: var(--acc); }
+.face-entry { display: flex; width: 100%; gap: 10px; align-items: center; }
+.face-entry .instructions { display: grid; min-width: 0; flex: 1; }
+.face-entry .instructions b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.face-entry span[role=status] { color: var(--a-muted); font-size: 12px; }
+.face-entry span.scored { color: var(--acc); font-weight: 600; }
+.face-entry span.invalid { color: var(--a-danger); }
+.face-entry .inp { width: 138px; height: 34px; font: 14px var(--mono); }
+.face-entry .inp[aria-invalid=true] { border-color: var(--a-danger); }
+/* Keep roll entry and quick commands reachable when saves or effects lengthen the HUD. */
+.hud-play { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.hud-play .hud-tb { position: sticky; top: 0; z-index: 2; background: var(--a-panel); }
+.hud .hud-roll-toast, .hud .hud-foot, .hud .face-entry { flex: none; }
+.hud .hud-roll-toast .meta span { overflow-wrap: anywhere; }
+.hud .toasts { flex: none; max-height: 90px; overflow: auto; }
+.hud .toasts .utoast { flex: none; }
+.hud .toasts .utoast + .utoast { display: none; }
+@media (max-height: 460px) {
+  .hud .hud-hp { padding-block: 6px; }
+  .hud .hud-hp.save-due { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; }
+  .hud .hud-hp.save-due .hud-quick { grid-area: 1 / 2; margin-top: 0; }
+  .hud .hud-hp.save-due .hud-quick .btn { padding-inline: 9px; }
+  .hud .hud-hp.save-due svg.i { display: none; }
+  .hud .hud-hp.save-due .mini-bar { grid-column: 1 / -1; }
+  .hud .hud-hp.save-due .top { flex-wrap: wrap; }
+  .hud .hud-hp .top { margin-bottom: 4px; }
+  .hud .hud-toks, .hud .hud-cards { padding-bottom: 4px; }
+  .hud .hud-res { padding-block: 5px; }
+  .app.hudwin .hud-roll-toast { padding: 4px 8px; margin-bottom: 5px; }
+  .app.hudwin .toasts { margin-bottom: 4px; }
+}
+@container board (max-width: 690px) {
+  .face-entry { gap: 6px; }
+  .face-entry .btn { padding: 0 9px; }
+  .face-entry .inp { width: 112px; }
+}
+.hud .face-entry { flex-wrap: wrap; border-top: 1px solid var(--acc); width: auto; margin: 0 10px; gap: 6px; padding: 8px 0; }
+.hud .face-entry .instructions { order: -1; flex: 1 0 100%; }
+.hud .face-entry .btn { padding: 0 8px; height: 32px; }
+.hud .face-entry .btn:not(.pri) svg.i, .hud .face-entry .pri span { display: none; }
+.hud .face-entry .inp { flex: 1; width: 0; min-width: 56px; }
+@container board (max-width: 680px) {
+  .dice { padding-inline: 8px; }
+  .dice .last { gap: 6px; }
+  .dice .last .meta span { font-size: 11px; }
+  .dice .seg button { padding-inline: 6px; }
+  .dice .dset { gap: 2px; }
+  .dice .dset button { padding-inline: 3px; }
+}
+
+.log-head .muted { margin-left: 10px; font-size: 12px; }
+.log-head .ib { margin-left: auto; }
+.log-round { margin-left: 6px; font: 11px var(--mono); color: var(--a-muted); }
+.hud-roll-toast > fg-icon svg.i { margin-left: auto; color: var(--a-muted); transform: rotate(180deg); }
+.app.hudwin button.hud-roll-toast:hover { border-color: var(--acc); }
+.hudwin .roll-log { inset: auto 8px 10px; width: auto; max-height: calc(100vh - 54px); padding: 0 12px; }
+.hudwin .log-row { grid-template-columns: 32px minmax(0, 1fr); }
+.hudwin .hud-roll-toast .meta span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Autosaved sheet notes and explicit journal excerpts. */
+.side-tools kbd { margin-left: auto; }
+.notes-dlg textarea { background: var(--a-bg); font: 15px/1.65 var(--ui); padding: 12px 14px; min-height: 130px; }
+.pad-actions { display: flex; align-items: center; gap: 8px; }
+.pad-actions span { font-size: 12px; color: var(--a-muted); }
+.pad-recent { display: grid; gap: 7px; border-block: 1px solid var(--a-line); padding-block: 10px; max-height: 155px; overflow: auto; }
+.pad-recent .sl { margin: 0; }
+.pad-recent div:not(.sl) { display: flex; align-items: baseline; gap: 14px; font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.pad-recent time { color: var(--a-muted); font-size: 11px; flex: none; }

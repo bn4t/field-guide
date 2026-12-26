@@ -24,6 +24,10 @@
 /* ───────────── Session journal ───────────── */
 .jr .je { grid-template-columns: 98px 16px minmax(0, 1fr) auto; }
 .je .tx { min-width: 0; overflow-wrap: anywhere; }
+.jr .jr-note { padding-block: 9px; }
+.jr-note .tx { white-space: pre-wrap; line-height: 1.5; font-size: 14px; user-select: text; }
+.jr-note .k, .jr-note .tm small { color: var(--acc); }
+.jr-note .tm small { display: block; margin-top: 4px; font-size: 11px; }
 .je .rt { max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .jr-nat { font-weight: 600; }
 .jr-nat.good { color: var(--a-hp); }
@@ -171,7 +175,6 @@ button.mt.used:hover { color: var(--a-muted); }
 .hc b, .hc small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .hud-roll-toast .meta b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-roll-toast .ib { margin-left: auto; flex: none; }
-.hud-phys .inp { width: 72px; height: 30px; flex: none; text-align: center; font-family: var(--mono); border-color: var(--acc); }
 .app.hudwin .hud-foot { margin-top: auto; grid-template-columns: minmax(0, 1fr) auto; }
 .hud-q { cursor: text; }
 .hud-q:focus-within { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 18%, transparent); }
@@ -236,7 +239,6 @@ button.mt.used:hover { color: var(--a-muted); }
 .sh-nav strong { min-width: 78px; flex: 1; }
 .side .recent { min-height: 0; overflow-y: auto; }
 .side .nav, .side .who, .side-tools, .side-foot { flex: none; }
-.body > .toasts { max-height: max(88px, calc(100% - 566px)); }
 .party-row .party { min-width: 0; }
 .party-row .chip { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 26px; max-width: 100%; }
 .party-row .ally-add { display: flex; width: 130px; gap: 4px; }
@@ -298,7 +300,6 @@ button.mt.used:hover { color: var(--a-muted); }
 .side .recent { min-height: 0; }
 @media (max-height: 795px) {
   .side .recent { display: none; }
-  .app[data-sidebar=on] .body > .toasts { bottom: 6px; max-height: 86px; }
 }
 .board-host { display: contents; }
 .app[data-sidebar=off] .body:has(fg-wiki) .center { grid-column: 2 / -1; }
@@ -321,7 +322,11 @@ button.mt.used:hover { color: var(--a-muted); }
   .sat-nav .act .btn { padding-inline: 7px; }
   .sat-nav { column-gap: 6px; }
 }
-.hudwin .hud-foot { position: sticky; bottom: 0; z-index: 1; background: var(--a-panel); }
 .pal .pal-foot select.inp { width:auto; height:28px; font-size:12px; padding-block:0; }
 
 .sh .grid2[hidden] { display: none; }
+
+.nav button kbd { white-space: nowrap; flex: none; }
+@media (max-width: 1180px) {
+  .side .nav button { gap: 6px; font-size: 12.5px; padding-inline: 6px; }
+}

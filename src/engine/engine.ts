@@ -58,7 +58,7 @@ export type Action =
   | { type: 'togglePrepared'; spell: string; force?: boolean }
   | { type: 'setPrepared'; spells: string[]; force?: boolean }
   // Combat
-  | { type: 'startCombat'; surprised?: boolean }
+  | { type: 'startCombat'; surprised?: boolean; songFace?: number }
   | { type: 'setInitiative'; value: number }
   | { type: 'startTurn' }
   | { type: 'endTurn' }
@@ -107,13 +107,13 @@ export type Action =
   | { type: 'tinker'; text: string }
   | { type: 'untinker'; id: string }
   // Time and rest
-  | { type: 'advance'; seconds: number; reason?: string }
+  | { type: 'advance'; seconds: number; reason?: string; songFace?: number }
   /** Track an effect. `mods` make it count (Bless: +1d4 to attacks and saves); `until` also ends it at a turn boundary. */
   | { type: 'addEffect'; name: string; seconds: number | null; note?: string; mods?: EffectMods; until?: 'start-of-turn' | 'end-of-turn' }
   | { type: 'removeEffect'; id: string }
   | { type: 'shortRest'; song?: string | null }
   | { type: 'spendHitDie'; face?: number }
-  | { type: 'finishRest' }
+  | { type: 'finishRest'; songFace?: number }
   | { type: 'longRest'; force?: boolean; fed?: boolean }
   | { type: 'recoverAmmo'; resource: string }
   // Misc
@@ -134,6 +134,8 @@ export type EventKind = 'hp' | 'death' | 'conc' | 'cast' | 'resource' | 'combat'
 
 export interface GameEvent {
   kind: EventKind; text: string; at: number; tone?: 'good' | 'bad' | 'info';
+  /** Wording for a prospective event inside a time or rest preview. */
+  preview?: string;
   /** Structured facts for recaps, so nothing has to parse the text: set on the event that ends a fight. */
   fight?: { rounds: number };
   /** Hit points actually lost or regained by this event (after resistance and temporary HP; healing capped at the maximum). */
@@ -145,7 +147,7 @@ export type RefusalCode =
   | 'rule' | 'invalid-input' | 'unknown' | 'dead' | 'incapacitated' | 'not-your-turn' | 'surprised'
   | 'used:action' | 'used:bonus' | 'used:reaction' | 'used:object' | 'needs-free-hand' | 'needs-action' | 'needs-focus'
   | 'no-slot' | 'no-resource' | 'no-ammo' | 'not-in-combat' | 'prepare-window' | 'long-rest-too-soon' | 'long-rest-no-hp' | 'internal';
-export interface EngineRoll { label: string; detail: string; total: number }
+export interface EngineRoll { label: string; detail: string; total: number; physical?: boolean }
 
 export interface Result {
   ok: boolean;
@@ -175,7 +177,7 @@ class Tx {
 
   refuse(message: string, code: RefusalCode = 'rule'): never { throw new Refusal(message, code); }
   /** Log an event. `extra.at` stamps it at another time (an expiry at its real end time, inside a long skip). */
-  log(kind: EventKind, text: string, tone?: GameEvent['tone'], extra?: Partial<Pick<GameEvent, 'fight' | 'hp' | 'at'>>): void {
+  log(kind: EventKind, text: string, tone?: GameEvent['tone'], extra?: Partial<Pick<GameEvent, 'fight' | 'hp' | 'at' | 'preview'>>): void {
     this.events.push({ kind, text, at: this.s.clock.now, ...(tone ? { tone } : {}), ...extra });
   }
   id(prefix: string): string { return `${prefix}-${this.s.seq++}`; }
@@ -255,7 +257,7 @@ class Tx {
     const gone = this.s.effects.filter(pred);
     if (!gone.length) return;
     this.s.effects = this.s.effects.filter(e => !pred(e));
-    for (const e of gone) this.log('effect', `${e.name} ended${reason ? ` (${reason})` : ''}.`, undefined, at ? { at: at(e) } : undefined);
+    for (const e of gone) this.log('effect', `${e.name} ended${reason ? ` (${reason})` : ''}.`, undefined, at ? { at: at(e), preview: `${e.name} ends.` } : undefined);
   }
 
   addEffect(e: Omit<Effect, 'id' | 'startedAt'>): Effect {
@@ -269,13 +271,15 @@ class Tx {
     if (!c) return;
     this.s.conditions = this.s.conditions.filter(x => x.source !== `spell:${c.spell}`);
     this.s.conc = null;
-    if (this.s.tempSource === c.spell && this.s.temp > 0) { this.s.temp = 0; this.s.tempSource = null; this.log('hp', `Lost the temporary HP from ${c.spell}.`); }
+    if (this.s.tempSource === c.spell && this.s.temp > 0) { this.s.temp = 0; this.s.tempSource = null; this.log('hp', `Lost the temporary HP from ${c.spell}.`, undefined, { preview: `You lose the temporary HP from ${c.spell}.` }); }
     this.s.concSaves = [];
     if (this.s.readied?.spell === c.spell) {
       this.s.readied = null;
       this.log('conc', `The readied ${c.spell} dissipated; its slot stays spent.`, 'bad');
     }
-    if (!quiet) this.log('conc', `Concentration on ${c.spell} ended (${reason}).`, reason.startsWith('duration') ? 'info' : 'bad');
+    if (!quiet) this.log('conc', `Concentration on ${c.spell} ended (${reason}).`, reason.startsWith('duration') ? 'info' : 'bad', {
+      preview: `Concentration on ${c.spell} ends${reason === 'you fell asleep' ? ' when you fall asleep' : ''}.`,
+    });
   }
 
   /** Your own Invisibility ends when you attack or cast a spell. */
@@ -307,12 +311,12 @@ class Tx {
     const expired = s.conditions.filter(c => c.endsAt !== null && c.endsAt <= now);
     if (expired.length) {
       s.conditions = s.conditions.filter(c => !expired.includes(c));
-      for (const c of expired) this.log('condition', `${label(c.id)} ended.`, undefined, at(c.endsAt));
+      for (const c of expired) this.log('condition', `${label(c.id)} ended.`, undefined, { ...at(c.endsAt), preview: `${label(c.id)} ends.` });
     }
     if (s.cannon && s.cannon.endsAt <= now) {
       const ends = s.cannon.endsAt;
       this.clearCannon();
-      this.log('cannon', `${this.def.cannon?.name ?? 'The cannon'} vanished: its hour is up.`, undefined, at(ends));
+      this.log('cannon', `${this.def.cannon?.name ?? 'The cannon'} vanished: its hour is up.`, undefined, { ...at(ends), preview: `${this.def.cannon?.name ?? 'The cannon'} disappears.` });
     }
     if (s.readied && now - s.readied.at >= ROUND) s.readied = null;
     if (s.hp === 0 && s.death.stable && s.death.wakesAt !== null && s.death.wakesAt <= now && !isDead(s)) {
@@ -320,7 +324,7 @@ class Tx {
       s.hp = 1;
       s.death = { s: 0, f: 0, stable: false, dead: false, wakesAt: null };
       s.conditions = s.conditions.filter(c => !(c.id === 'unconscious' && c.source === 'dying'));
-      this.log('death', `${this.who} regained 1 HP and woke up after being stable.`, 'good', { ...at(woke), hp: { healed: 1 } });
+      this.log('death', `${this.who} regained 1 HP and woke up after being stable.`, 'good', { ...at(woke), hp: { healed: 1 }, preview: `${this.who} wakes up with 1 HP.` });
     }
   }
 
@@ -705,7 +709,7 @@ function run(tx: Tx, a: Action): void {
     // ── Combat ──────────────────────────────────────────────────────
     case 'startCombat': {
       if (s.combat) tx.refuse('Combat is already running.');
-      if (s.rest) closeRest(tx, 'combat started');
+      if (s.rest) closeRest(tx, 'combat started', a.songFace);
       // A spell held with Ready lasts only until your next turn; it doesn't carry into a new fight.
       if (s.conc?.readied) tx.endConc('combat started');
       s.combat = freshCombat(s.clock.now, !!a.surprised);
@@ -1013,7 +1017,7 @@ function run(tx: Tx, a: Action): void {
       if (!Number.isFinite(secs) || secs < 1 || secs > 30 * DAY) tx.refuse('Advance by between 1 second and 30 days.', 'invalid-input');
       if (s.clock.now + secs > CAPS.time) tx.refuse('That’s past the end of the calendar.', 'invalid-input');
       // Moving on closes the window for spending Hit Dice.
-      if (s.rest) closeRest(tx, 'time moved on');
+      if (s.rest) closeRest(tx, 'time moved on', a.songFace);
       tx.advance(secs, clean(a.reason, 80) || 'time skip');
       return;
     }
@@ -1058,9 +1062,9 @@ function run(tx: Tx, a: Action): void {
       if (s.hitDice < 1) tx.refuse('No Hit Dice left. They come back on a long rest.');
       let face: number;
       if (a.face !== undefined) {
-        face = Math.floor(a.face);
-        if (!(face >= 1 && face <= def.hitDie)) tx.refuse(`Enter the d${def.hitDie} you rolled (1–${def.hitDie}).`);
-        tx.rolls.push({ label: 'Hit die (physical)', detail: `d${def.hitDie}[${face}] ${signed(n.mods.con)}`, total: face + n.mods.con });
+        face = a.face;
+        if (!Number.isInteger(face) || face < 1 || face > def.hitDie) tx.refuse(`Enter the d${def.hitDie} you rolled (1–${def.hitDie}).`);
+        tx.rolls.push({ label: 'Hit die (physical)', physical: true, detail: `d${def.hitDie}[${face}] ${signed(n.mods.con)}`, total: face + n.mods.con });
       } else {
         const rr = roll(`1d${def.hitDie}`, { rng: tx.rng })!;
         face = rr.total;
@@ -1072,12 +1076,12 @@ function run(tx: Tx, a: Action): void {
       const before = s.hp;
       if (gain > 0) tx.heal(gain, 'hit die');
       r.healed += s.hp - before;
-      tx.log('rest', `Spent a Hit Die: d${def.hitDie} ${face} ${signed(n.mods.con)} = ${gain} HP (${s.hitDice} left).`);
+      tx.log('rest', `Spent a Hit Die: d${def.hitDie} ${face} ${signed(n.mods.con)} = ${gain}. Recovered ${s.hp - before} HP (${s.hitDice} left).`);
       return;
     }
     case 'finishRest': {
       if (!s.rest) tx.refuse('No rest is open.');
-      closeRest(tx);
+      closeRest(tx, undefined, a.songFace);
       return;
     }
     case 'longRest': {
@@ -1421,17 +1425,23 @@ const saveNotice = (s: CharacterState) =>
   s.conditionSaves.map(x => `Roll a ${ABILITIES.find(a => a.id === x.ability)?.name ?? x.ability.toUpperCase()} save, DC ${x.dc}, to end ${label(x.condition).toLowerCase()}.`).join(' ');
 
 /** Close an open short rest: Song of Rest's die for whoever spent Hit Dice (PHB p. 54), then back on the road. */
-function closeRest(tx: Tx, why?: string): void {
+function closeRest(tx: Tx, why?: string, songFace?: number): void {
   const { s } = tx;
   const r = s.rest;
   if (!r) return;
   if (r.song && !r.songUsed && r.spent > 0 && DIE.test(r.song) && !isDead(s)) {
-    const extra = tx.rollDie(Number(r.song.slice(1)), `Song of Rest (${r.song})`);
+    const sides = Number(r.song.slice(1));
+    if (songFace !== undefined && (!Number.isInteger(songFace) || songFace < 1 || songFace > sides)) {
+      tx.refuse(`Enter the ${r.song} face (1–${sides}).`, 'invalid-input');
+    }
+    const label = `Song of Rest (${r.song})`;
+    const extra = songFace ?? tx.rollDie(sides, label);
+    if (songFace !== undefined) tx.rolls.push({ label, physical: true, detail: `${r.song}[${extra}]`, total: extra });
     r.songUsed = true;
     const before = s.hp;
     tx.heal(extra, 'Song of Rest');
     r.healed += s.hp - before;
-    tx.log('rest', `Song of Rest: +${extra} HP.`, 'good');
+    tx.log('rest', `Song of Rest: +${s.hp - before} HP (rolled ${extra}).`, 'good');
   }
   tx.log('rest', `${why ? `Rest over (${why})` : 'Back on the road'}${r.spent ? ` after spending ${r.spent} Hit ${r.spent === 1 ? 'Die' : 'Dice'} for ${r.healed} HP` : ''}.`);
   s.rest = null;

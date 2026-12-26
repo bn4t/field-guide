@@ -347,6 +347,11 @@ export interface RollAdvice {
   bonuses: { label: string; add: string }[];
 }
 
+/* Append effect bonuses to a base roll without changing the order of physical dice. */
+export function rollExtras(advice?: RollAdvice | null): string {
+  return (advice?.bonuses ?? []).map(b => /^[+-]/.test(b.add) ? b.add : '+' + b.add).join('');
+}
+
 const MOD_KINDS: Record<RollKind, readonly ModRoll[]> = {
   attack: ['attack'], 'ranged-attack': ['attack', 'ranged-attack'], save: ['save'], check: ['check'], death: ['death', 'save'], initiative: ['initiative', 'check'],
 };

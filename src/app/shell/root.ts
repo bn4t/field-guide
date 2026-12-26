@@ -1,5 +1,5 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, untracked } from '@angular/core';
-import { Game, SCREENS, Screen } from '../game/game';
+import { ApplicationRef, ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, untracked } from '@angular/core';
+import { Game, Overlay, SCREENS, Screen } from '../game/game';
 import { MenuCommand } from '../platform/bridge';
 import { Icon, MOD_KEY, typing } from '../ui/ui';
 import { SaveStatus, Titlebar } from './titlebar';
@@ -19,6 +19,7 @@ import { LibraryScreen } from '../screens/library';
 import { AttackSheet } from '../overlays/attack';
 import { SessionDialog } from '../overlays/session';
 import { Palette } from '../overlays/palette';
+import { NotesDialog } from '../overlays/notes';
 import { RestDialog } from '../overlays/rest';
 import { TimeDialog } from '../overlays/time';
 import { ConditionDialog } from '../overlays/condition';
@@ -38,7 +39,7 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
   imports: [
     Icon, Titlebar, SaveStatus, Sidebar, Inspector, DiceTray, Toasts,
     PlayScreen, SpellsScreen, ChecksScreen, SatchelScreen, CompanionScreen, JournalScreen, SheetScreen, LibraryScreen, WikiScreen,
-    AttackSheet, Palette, SessionDialog, RestDialog, TimeDialog, ConditionDialog, BackupsDialog, EffectDialog, CannonDialog, Hud,
+    AttackSheet, Palette, SessionDialog, NotesDialog, RestDialog, TimeDialog, ConditionDialog, BackupsDialog, EffectDialog, CannonDialog, Hud,
   ],
   host: {
     class: 'app',
@@ -98,18 +99,19 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
             </div>
             <!-- A physical roll a dialog is waiting on stays reachable. -->
             <div fg-dice-tray [attr.inert]="modal() && !game.pendingPhysical() ? '' : null"></div>
-            @if (game.overlay()?.kind === 'attack') { <fg-attack /> }
+            @if (game.overlay()?.kind === 'attack') { <fg-attack [attr.inert]="game.pendingPhysical() ? '' : null" /> }
           </main>
           @for (revision of [game.boardRevision()]; track revision) {
             <aside fg-inspector [hidden]="game.screen() === 'wiki'" [attr.inert]="modal() ? '' : null"></aside>
           }
-          <fg-toasts [attr.inert]="modal() ? '' : null" />
+          @if (!game.settings().sidebar) { <fg-toasts [attr.inert]="modal() ? '' : null" /> }
           @switch (game.overlay()?.kind) {
             @case ('new-session') { <fg-session-dialog /> }
             @case ('end-session') { <fg-session-dialog /> }
             @case ('palette') { <fg-palette /> }
-            @case ('rest') { <fg-rest /> }
-            @case ('time') { <fg-time /> }
+            @case ('notes') { <fg-notes /> }
+            @case ('rest') { <fg-rest [attr.inert]="game.pendingPhysical() ? '' : null" /> }
+            @case ('time') { <fg-time [attr.inert]="game.pendingPhysical() ? '' : null" /> }
             @case ('condition') { <fg-condition /> }
             @case ('backups') { <fg-backups /> }
             @case ('effect') { <fg-effect /> }
@@ -124,6 +126,7 @@ const GO: Partial<Record<MenuCommand, Screen>> = {
 })
 export class Root {
   protected readonly game = inject(Game);
+  private readonly app = inject(ApplicationRef);
   protected readonly key = MOD_KEY;
   protected readonly hud = this.game.window === 'hud';
 
@@ -135,7 +138,7 @@ export class Root {
   });
 
   /** An overlay is open: everything behind it is inert, so Tab and clicks stay in the dialog. */
-  protected readonly modal = computed(() => !!this.game.overlay());
+  protected readonly modal = computed(() => !!this.game.overlay() || !!this.game.pendingPhysical());
 
   constructor() {
     const off = this.game.native?.onMenuCommand(c => this.command(c));
@@ -144,6 +147,23 @@ export class Root {
       effect(() => {
         const kind = this.game.overlay()?.kind ?? null;
         untracked(() => this.dialogFocus(kind));
+      });
+      // Return to the interrupted control, or the next step if the roll changed the card.
+      let rollTrigger: Element | null = null;
+      effect(() => {
+        const pending = this.game.pendingPhysical();
+        if (pending) rollTrigger = document.activeElement;
+        else if (rollTrigger) {
+          const trigger = rollTrigger;
+          rollTrigger = null;
+          queueMicrotask(() => {
+            if (document.activeElement !== document.body || this.game.pendingPhysical()) return;
+            const next = trigger instanceof HTMLElement && trigger !== document.body && trigger.isConnected
+              && !trigger.closest('[inert], .resolving') ? trigger
+              : document.querySelector<HTMLElement>('[role="dialog"] .pri:not(:disabled), .resolving .finish, .resolving .row-btns .pri, .hud-q input');
+            next?.focus({ preventScroll: true });
+          });
+        }
       });
       // The window title and a polite announcement say which screen you're on.
       let first = true;
@@ -162,11 +182,21 @@ export class Root {
     for (const note of this.game.takeStartupNotes()) this.game.toast(note, 'good', false, 9000);
   }
 
+  /** Render and focus before the next keystroke. Otherwise a fast Space or Enter can
+   * still activate the last board button while the dialog waits for a frame. */
+  private openForTyping(dialog: Extract<Overlay, { kind: 'palette' | 'attack' | 'notes' | 'time' }>): void {
+    this.game.open(dialog);
+    this.app.tick();
+  }
+
   /** Native menu commands (Electron). ⌘Z arrives here even while a text field has focus. */
   command(c: MenuCommand): void {
     const g = this.game;
+    if (g.pendingPhysical() && c !== 'undo' && c !== 'redo') return;
     if (c === 'undo' || c === 'redo') {
       if (typing()) { document.execCommand(c); return; }
+      if (g.pendingPhysical()) return;
+      if (g.overlay()?.kind === 'attack') g.close();
       if (c === 'undo') g.undo(); else g.redo();
       return;
     }
@@ -174,7 +204,7 @@ export class Root {
     const screen = GO[c];
     if (screen) { g.go(screen); return; }
     switch (c) {
-      case 'palette': this.onBoard(); g.open({ kind: 'palette' }); return;
+      case 'palette': this.onBoard(); this.openForTyping({ kind: 'palette' }); return;
       case 'hud': g.toggleHud(); return;
       case 'export': void g.exportToFile(); return;
       case 'import': void g.importFromFile(); return;
@@ -183,7 +213,7 @@ export class Root {
       case 'toggle-edit': g.toggleEdit(); return;
       case 'short-rest': g.go('play'); g.open({ kind: 'rest', rest: 'short' }); return;
       case 'long-rest': g.go('play'); g.open({ kind: 'rest', rest: 'long' }); return;
-      case 'advance-time': this.onBoard(); g.open({ kind: 'time' }); return;
+      case 'advance-time': this.onBoard(); this.openForTyping({ kind: 'time' }); return;
     }
   }
 
@@ -226,6 +256,11 @@ export class Root {
     const g = this.game;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
+    if (g.pendingPhysical()) {
+      if (e.key === 'Escape') { e.preventDefault(); g.skipPhysical(); }
+      return;
+    }
+    if (document.querySelector('.roll-log:popover-open')) return;
 
     if (mod && !e.altKey) {
       if (!this.hud && !g.overlay() && !e.shiftKey) {
@@ -239,14 +274,14 @@ export class Root {
           const input = document.querySelector<HTMLInputElement>(g.screen() === 'wiki' ? 'fg-wiki input' :
             '.board-host input[type=search], .board-host input[aria-label="Filter spells"]');
           if (input) { input.focus(); input.select(); }
-          else { this.onBoard(); g.open({ kind: 'palette' }); }
+          else { this.onBoard(); this.openForTyping({ kind: 'palette' }); }
           return;
         }
       }
       // In Electron the menu accelerators handle these; the browser build needs them here.
       if (g.native) return;
-      if (key === 'k') { e.preventDefault(); this.onBoard(); g.open({ kind: 'palette' }); return; }
-      if (key === 'z' && !typing()) { e.preventDefault(); if (e.shiftKey) g.redo(); else g.undo(); return; }
+      if (key === 'k') { e.preventDefault(); this.onBoard(); this.openForTyping({ kind: 'palette' }); return; }
+      if (key === 'z' && !typing()) { e.preventDefault(); this.command(e.shiftKey ? 'redo' : 'undo'); return; }
       if (key === 'e' && !e.shiftKey) { e.preventDefault(); g.toggleEdit(); return; }
       const screen = key === '8' ? 'library' : SCREENS.find(s => s.key === key)?.id;
       if (screen && !e.shiftKey) { e.preventDefault(); g.go(screen); }
@@ -254,8 +289,6 @@ export class Root {
     }
 
     if (e.key === 'Escape') {
-      // A pending physical roll belongs to whatever opened it (often the hit sheet): cancel it first.
-      if (g.pendingPhysical()) { e.preventDefault(); g.cancelPhysical(); return; }
       if (g.overlay()) { e.preventDefault(); g.close(); return; }
       if (g.screen() === 'library' || g.screen() === 'wiki') {
         e.preventDefault();
@@ -270,7 +303,8 @@ export class Root {
     // never with an overlay open, never in the HUD or the Library, and not at all when switched off.
     if (e.repeat || e.isComposing || !g.settings().keys) return;
     if (typing(e.target) || g.overlay() || e.altKey || mod || this.hud || g.screen() === 'library') return;
-    if (e.key === '-' || e.key === '+') { e.preventDefault(); g.open({ kind: 'palette', query: e.key === '-' ? '-' : '+' }); return; }
+    if (key === 'j') { e.preventDefault(); this.openForTyping({ kind: 'notes' }); return; }
+    if (e.key === '-' || e.key === '+') { e.preventDefault(); this.openForTyping({ kind: 'palette', query: e.key === '-' ? '-' : '+' }); return; }
     if (g.screen() !== 'play') return;
     const c = g.combat();
     switch (key) {
@@ -278,7 +312,7 @@ export class Root {
       case 'b': if (c) { e.preventDefault(); g.toggleToken('bonus'); } return;
       case 'r': if (c) { e.preventDefault(); g.toggleToken('reaction'); } return;
       case 'm': { const el = document.getElementById('fg-move'); if (el) { e.preventDefault(); el.focus(); } return; }
-      case 'h': e.preventDefault(); g.open({ kind: 'attack' }); return;
+      case 'h': e.preventDefault(); this.openForTyping({ kind: 'attack' }); return;
       case 'e': if (c?.turn) { e.preventDefault(); g.act({ type: 'endTurn' }); } return;
       case 'n': if (c && !c.turn) { e.preventDefault(); g.act({ type: 'startTurn' }); } return;
     }

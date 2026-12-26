@@ -93,6 +93,79 @@ async function waitFor<T>(get: () => T | null | undefined, timeoutMs = 10_000): 
   }
 }
 
+const ready = async (window: WebContents, selector: string, text = '') => {
+  const probe = `document.querySelector(${JSON.stringify(selector)})?.textContent.includes(${JSON.stringify(text)})`;
+  for (let i = 0; i < 80; i++) {
+    if (await window.executeJavaScript(probe)) return;
+    await sleep(50);
+  }
+  throw new Error(`Waiting for ${selector} ${text}`);
+};
+const click = (window: WebContents, selector: string) =>
+  window.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`);
+
+/** The first keystroke after J must go to Notes, even before the next frame. */
+async function explore(main: WebContents, hud: WebContents): Promise<boolean> {
+  main.send(Channels.menuCommand, 'go-play');
+  await ready(main, '.skill-strip');
+  await click(main, '.skill-strip button[aria-label*="Investigation"]');
+  await ready(main, '.skill-total', 'Investigation');
+  const focused = await main.executeJavaScript(`(() => {
+    document.querySelector('.timeline button').focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+    return document.activeElement.matches('.notes-dlg textarea');
+  })()`);
+  await ready(hud, '.hud-q input');
+  await hud.executeJavaScript(`{
+    const input = document.querySelector('.hud-q input');
+    input.value = 'note Trapped east door';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }`);
+  await ready(main, '.pad-recent', 'Trapped east door');
+  await click(main, '.notes-dlg .foot .pri');
+  await ready(main, '.skill-total', 'Investigation');
+  return focused;
+}
+
+/** Exercise a complete turn across the real preload bridges using the throwaway demo. */
+async function playTurn(main: WebContents, hud: WebContents): Promise<boolean> {
+  const faces = async (value: string) => {
+    await ready(main, '#fg-phys');
+    await main.executeJavaScript(`{
+      const field = document.querySelector('#fg-phys');
+      field.value = ${JSON.stringify(value)};
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.form.requestSubmit();
+    }`);
+  };
+
+  main.send(Channels.menuCommand, 'go-play');
+  await ready(hud, '.hud-turn button', 'Start combat');
+  await click(hud, '.hud-turn button');
+  await ready(hud, '.hud-turn button', 'Start turn');
+  await click(hud, '.hud-turn button');
+  await ready(main, '.opt .opt-h', 'Fire Bolt');
+  await click(main, '[aria-label="Physical dice"]');
+  await click(main, '.opt .btn.pri');
+  await faces('20');
+  await ready(hud, '.hud-roll-toast', 'Fire Bolt');
+  await ready(main, '.resolving .btn.pri', 'Crit');
+  await click(main, '.resolving .btn.pri');
+  await ready(main, '#fg-phys');
+  await hud.executeJavaScript(`{
+    const input = document.querySelector('.hud-q input');
+    input.value = '-4';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }`);
+  await ready(main, '.hp-big', '55');
+  await faces('1 2 3 4 5 6');
+  await ready(hud, '.hud-roll-toast', '21');
+  await ready(main, '.strike-roll.damage strong', '21');
+  return main.executeJavaScript(`document.querySelector('.strike-roll strong')?.textContent === '27'`);
+}
+
 export async function runSmokeTest(ctx: SmokeContext): Promise<{ passed: number; failed: number }> {
   const checks: [string, boolean][] = [];
   const check = (name: string, ok: unknown) => checks.push([name, !!ok]);
@@ -195,6 +268,10 @@ export async function runSmokeTest(ctx: SmokeContext): Promise<{ passed: number;
   // Leave both windows open for ordinary Quit, or exercise closing the last window.
   const secondHud = ctx.windows.openHud();
   await loaded(secondHud.webContents);
+  if (process.env['FIELD_GUIDE_SMOKE_PLAY'] === '1') {
+    check('Notes takes focus immediately and receives a HUD clue during Investigation', await explore(main.webContents, secondHud.webContents));
+    check('HUD damage preserves the main attack and both windows share the critical roll', await playTurn(main.webContents, secondHud.webContents));
+  }
   if (process.env['FIELD_GUIDE_SMOKE_CLOSE'] === '1') {
     main.close();
     await waitFor(() => ctx.windows.mainWindow === null ? true : null);

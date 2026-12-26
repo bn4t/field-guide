@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { CONDITIONS } from '../../../engine/core';
 import { cannonMax } from '../../../engine/derive';
 import { EffectTag } from '../../../engine/state';
@@ -31,7 +31,7 @@ const ICON: Record<EffectTag, string> = {
   template: `
     @if (rows().length) {
       <div class="fx">
-        @for (r of rows().slice(0, limit()); track r.key) {
+        @for (r of rows().slice(0, expanded() ? undefined : limit()); track r.key) {
           <div>
             <span class="fx-ic" [style.color]="r.color"><fg-icon [name]="r.icon" s /></span>
             <span class="fx-n" [title]="r.name + (r.detail ? ' · ' + r.detail : '')"><b>{{ r.name }}</b>@if (r.detail) { · {{ r.detail }}}</span>
@@ -41,7 +41,7 @@ const ICON: Record<EffectTag, string> = {
             @else { <span></span> }
           </div>
         }
-        @if (rows().length > limit()) { <button class="link fx-more" type="button" (click)="game.open({ kind: 'effect' })">{{ rows().length - limit() }} more…</button> }
+        @if (rows().length > limit()) { <button class="link fx-more" type="button" [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">{{ expanded() ? 'Show less' : (rows().length - limit()) + ' more…' }}</button> }
       </div>
     } @else {
       <div class="empty fx-empty">{{ empty() }}</div>
@@ -51,6 +51,7 @@ const ICON: Record<EffectTag, string> = {
 export class EffectsList {
   protected readonly game = inject(Game);
   readonly limit = input(6);
+  protected readonly expanded = signal(false);
   readonly empty = input('Nothing running. Spells, inspiration and timed conditions show here with their timers.');
 
   protected readonly rows = computed<FxRow[]>(() => {

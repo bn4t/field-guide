@@ -4,10 +4,9 @@ import { Journal, recap, recapLine } from '../../engine/journal';
 import { dayLabel, realLength } from './format';
 
 /**
- * Session the journal should open on next (set by the library's Recap
- * button and the palette). The journal reads it once and clears it.
+ * Open an archived recap or the current session’s notes. The journal consumes this once.
  */
-export const journalFocus = signal<number | null>(null);
+export const journalFocus = signal<number | 'notes' | null>(null);
 
 /** Plain-text recap of one session (or every session when `n` is null), for the clipboard. */
 export function recapText(who: string, j: Journal, n: number | null): string {

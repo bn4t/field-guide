@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSign
 import { bonus } from '../../../engine/core';
 import { rollAdvice } from '../../../engine/derive';
 import { Game } from '../../game/game';
-import { Icon, sg } from '../../ui/ui';
+import { Icon } from '../../ui/ui';
 import { cap, val } from './util';
 
 interface Ray { target: string; atk: number | null; d20: number | null; res: 'h' | 'm' | null; dmg: number | null; crit: boolean; wand: boolean }
@@ -32,7 +32,7 @@ const fresh = (): Ray => ({ target: '', atk: null, d20: null, res: null, dmg: nu
             <span><i></i><input class="ray-tg" type="text" placeholder="Target" [attr.aria-label]="'Ray ' + (i + 1) + ' target'" [value]="r.target" (input)="patch(i, { target: val($event) })"></span>
           </span>
           @if (r.atk === null) {
-            <button class="rbtn" type="button" (click)="toHit(i)"><fg-icon name="dice" s />d20{{ sg(attack()) }}</button>
+            <button class="rbtn" type="button" (click)="toHit(i)"><fg-icon name="dice" s />{{ attackRoll().spec.slice(1) }}</button>
           } @else {
             <span class="rres"><b>{{ r.atk }}</b><span class="muted">{{ r.d20 === 20 ? 'nat 20' : r.d20 === 1 ? 'nat 1' : 'to hit' }}</span></span>
           }
@@ -69,7 +69,7 @@ export class RayResolver {
   readonly wandDie = input('');
   readonly damageType = input('');
 
-  protected readonly sg = sg;
+  protected readonly attackRoll = computed(() => this.game.attackRoll('1d20' + bonus(this.attack())));
   protected readonly val = val;
   protected readonly rows = linkedSignal<Ray[]>(() => Array.from({ length: this.count() }, fresh));
   protected readonly total = computed(() => this.rows().reduce((n, r) => n + (r.res === 'h' && r.dmg !== null ? r.dmg : 0), 0));
@@ -84,9 +84,10 @@ export class RayResolver {
   });
 
   protected readonly advice = computed(() => {
+    if (this.game.rollMode() !== 'normal') return 'Next ray · ' + this.game.rollMode() + ' from the dice tray';
     const a = rollAdvice(this.game.state(), 'ranged-attack');
     if (a.mode === 'normal') return '';
-    return `${a.mode === 'advantage' ? 'Advantage' : 'Disadvantage'}: ${(a.mode === 'advantage' ? a.advantage : a.disadvantage).join(', ')}. Set it in the tray.`;
+    return `${a.mode === 'advantage' ? 'Advantage' : 'Disadvantage'}: ${(a.mode === 'advantage' ? a.advantage : a.disadvantage).join(', ')}.`;
   });
 
   protected patch(i: number, p: Partial<Ray>): void {
@@ -100,7 +101,7 @@ export class RayResolver {
   protected toHit(i: number): void {
     this.game.roll({
       label: `${this.spell()} · ray ${i + 1} to hit`,
-      spec: `1d20${bonus(this.attack())}`,
+      ...this.attackRoll(),
       then: r => this.patch(i, { atk: r.total, d20: r.d20, res: r.d20 === 20 ? 'h' : r.d20 === 1 ? 'm' : null, crit: r.d20 === 20, dmg: null }),
     });
   }

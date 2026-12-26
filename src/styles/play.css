@@ -13,16 +13,65 @@
 .sl .sl-r button:hover, .sl > button:hover { color: var(--a-ink); }
 
 /* Combat strip */
-.play .init { flex: none; height: 28px; }
+.play.in-combat { gap: 10px; padding-top: 12px; scroll-padding-top: 58px; }
+.play .init { flex: none; height: auto; min-height: 28px; gap: 12px; flex-wrap: wrap; }
+.init .rnd, .elapsed, .initiative, .end-confirm { display: inline-flex; align-items: center; gap: 6px; }
+.init .rnd { font-size: 14px; font-weight: 700; color: var(--acc); margin: 0; }
+.init .elapsed, .init .initiative { color: var(--a-muted); font-size: 12.5px; }
+.init .initiative { border-left: 1px solid var(--a-line2); padding-left: 12px; }
+.init .initiative b { color: var(--a-ink); font: 600 14px var(--mono); }
 .init .ic b svg { width: 11px; height: 11px; }
 .init .init-sp { flex: 1; }
 .init .init-end { height: 26px; font-size: 12px; padding: 0 8px; }
-.init .ini-edit { width: 42px; height: 18px; font-size: 11px; }
-.play .hd { flex: none; }
-.play .hd .act .btn svg { margin-right: -1px; }
-@container board (max-width: 860px) {
-  .play .hd { flex-wrap: wrap; row-gap: 6px; }
-  .play .hd p { order: 1; flex-basis: 100%; white-space: normal; }
+.init .ini-edit { width: 42px; height: 22px; font-size: 12px; }
+.play .hd { flex: none; position: sticky; top: -12px; z-index: 2; background: var(--a-bg); padding: 10px 0; margin: -10px 0 0; }
+.play .hd .act .btn { height: 36px; }
+.play .situation { margin-top: -12px; color: var(--a-muted); overflow-wrap: anywhere; }
+.play .ini-result { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: color-mix(in srgb, var(--acc) 8%, var(--a-panel)); border-radius: 10px; color: var(--acc); }
+.ini-result b { font-size: 16px; }
+.ini-result span { flex: 1; color: var(--a-muted); }
+.play .sl { color: var(--a-ink); font-size: 13px; }
+.play .sl span { font-size: 12px; }
+.play .sl button, .opt-done { color: var(--acc); font-size: 12.5px; font-weight: 600; }
+.opt-done { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; }
+.play .economy { flex: none; grid-template-columns: 1fr 1fr minmax(214px, 1.55fr) 1fr; gap: 8px; }
+.play .tok { height: 96px; padding: 10px; }
+.play .tok:not(.used) { background: linear-gradient(135deg, color-mix(in srgb, var(--acc) 7%, var(--a-panel)), var(--a-panel)); }
+.play .tok.react:not(.used) { background: linear-gradient(135deg, color-mix(in srgb, var(--a-react) 8%, var(--a-panel)), var(--a-panel)); }
+.play .tok:not(.used) .st { color: var(--acc); }
+.play .tok.react:not(.used) .st { color: var(--a-react); }
+.play .tok .st { font-size: 17px; }
+.play .tok .sb { margin-top: auto; }
+.play .tok-h { color: var(--a-ink); font-size: 12.5px; }
+.play .tok:disabled { cursor: default; }
+.play button.tok:not(:disabled):hover { border-color: var(--acc) !important; }
+.play .mv-in, .play .mv-t, .mini-btns button { height: 26px; font-size: 12px; }
+.play .mv-t { flex: 1; min-width: 0; }
+.play .mini-btns button { padding-inline: 6px; }
+.play .mini-btns .sp { display: none; }
+.play .mv-in { width: 36px; border-color: var(--a-field); }
+.play .mini-btns button:disabled { opacity: .5; cursor: default; }
+.play .opt-h b { font-size: 15px; }
+.play .opt .spec { font-size: 13px; margin-top: 3px; }
+.play .opt .row-btns .btn { height: 30px; }
+.play .opt-in { height: 30px; }
+.play .opt.resolving { border-color: var(--acc); }
+.play .turn-groups { flex: none; }
+@container board (max-width: 710px) {
+  .content.play { padding-inline: 14px; }
+  .play .economy { gap: 6px; grid-template-columns: 1fr 1.1fr 202px 1fr; }
+  .play .tok { padding-inline: 7px; }
+  .play .tok-h { gap: 4px; font-size: 12px; }
+  .play .tok-h .dot { width: 6px; height: 6px; }
+  .play .turn-groups button { padding-inline: 5px; }
+  .content.play .opts .opt { padding-inline: 10px; }
+  .play .hd h2 { font-size: 24px; white-space: normal; }
+  .play .hd .act .btn { padding-inline: 9px; }
+}
+@container board (max-width: 600px) {
+  .play .economy { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .play .opts, .play .wait-low { grid-template-columns: minmax(0, 1fr); }
+  .play .hd { flex-wrap: wrap; gap: 6px; }
 }
 
 /* Movement token */
@@ -42,6 +91,7 @@
 
 /* Option cards */
 .play .opts { flex: none; }
+.play .opt:only-child { grid-column: 1 / -1; }
 .play .opt .note .t { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .play .opt .row-btns { flex-wrap: wrap; row-gap: 6px; }
 .play .opt .row-btns .btn { flex: none; }
@@ -55,7 +105,7 @@
 /* Other actions */
 .chips.wrap { flex-wrap: wrap; overflow: visible; flex: none; }
 /* Unavailable: dashed and muted, not faded, so the label still reads at 4.5:1. */
-.chip.dim { color: var(--a-muted); border-style: dashed; background: transparent; }
+.chip.dim { color: var(--a-dim); border-style: dashed !important; background: transparent; }
 .chip.dim:hover { color: var(--a-ink); }
 .chip[aria-pressed="true"] { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 50%, var(--a-line)) !important; }
 .ask-host { position: relative; flex: none; }
@@ -97,7 +147,6 @@
 .pips.big.bad i.on { background: var(--a-danger); }
 .deathboard .row-btns .sp { flex: 1; }
 .deathboard .inline-form { gap: 6px; }
-.ds-in { width: 64px; height: 32px; text-align: center; }
 
 /* Waiting: initiative, plan */
 .ini-panel, .plan { flex: none; }
@@ -214,7 +263,6 @@
 .fx-dur .chk { margin: 0 0 6px; }
 .fx-edit { width: 80px; }
 .fx-dlg .rows { max-height: 220px; overflow: auto; }
-.opt-h .opt-x { width: 22px; height: 22px; margin: -2px -6px -2px -2px; }
 .mv-crawl { font-size: 11.5px; }
 
 .chips-why { margin: 6px 0 0; font-size: 11.5px; }
@@ -240,8 +288,11 @@
 /* Toggles in the new rows sit next to their label, not pushed to the far edge. */
 .ck-vs .chk, .cond-save .chk, .atk-type .chk, .position-options .chk { margin-left: 0; }
 
-.scene .cap { right: 18px; min-width: 0; }
+.scene .cap { min-width: 0; }
+@container board (max-width: 760px) { .scene .cap { right: 42%; } }
+.app[data-char="bard"] .scene::after { background: linear-gradient(90deg, #210f22f2, #221527c9 28%, #261a2a00 68%); }
 .scene .cap p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.play .tl-short { display: none; }
 .play .timeline { padding-bottom: 12px; border-bottom: 1px solid var(--a-line); }
 .play .timeline .tl-start { justify-content: flex-end; }
 
@@ -251,3 +302,82 @@
 .turn-groups button[aria-pressed="true"] { background: color-mix(in srgb, var(--acc) 14%, var(--a-panel)); color: var(--acc); }
 
 .opts[hidden] { display: none; }
+
+.atk-sheet .steps { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
+.atk-back { align-self: flex-start; color: var(--acc); }
+@media (max-height: 740px) {
+  .play.in-combat { gap: 8px; padding-top: 8px; }
+  .play.in-combat .hd { top: -8px; }
+  .play.in-combat .tok { height: 90px; padding-block: 7px; }
+  .content.play.in-combat .opt { padding-block: 8px; }
+}
+
+@media (max-height: 740px) {
+  .play .scene { height: 108px; }
+}
+@container board (max-width: 680px) {
+  .play .timeline > .btn { font-size: 12px; padding-inline: 6px; }
+  .play .timeline .btn:not(.time-warn) svg.i, .play .tl-full { display: none; }
+  .play .tl-short { display: inline; }
+  .play .timeline .tl-start { gap: 7px; }
+  .play .opt .row-btns .btn { padding-inline: 8px; font-size: 12px; }
+}
+@media (min-height: 810px) {
+  .play .scene { height: clamp(126px, min(18cqi, 22vh), 232px); }
+}
+
+/* Keep the numbers the DM needs beside the attack, even when another die is rolled. */
+.play .opt.with-result { grid-column: 1 / -1; gap: 7px; }
+.strike { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: center; }
+.strike-roll { display: flex; align-items: center; gap: 10px; background: var(--a-bg); padding: 6px 10px; border-radius: 7px; }
+.strike-roll:only-child { grid-column: 1 / -1; }
+.strike-roll strong { color: var(--acc); font: 600 24px/1.2 var(--mono); }
+.strike-roll.damage strong { color: var(--a-react); }
+.strike-roll.miss strong { color: var(--a-danger); }
+.strike-roll span { flex: 1; min-width: 0; }
+.strike-roll b { display: block; font-size: 12px; }
+.strike-roll small { display: block; font: 11.5px/1.45 var(--mono); color: var(--a-muted); overflow-wrap: anywhere; }
+.strike-next { font-size: 12.5px; color: var(--a-muted); padding: 0 6px; }
+.opt-done.finish { color: var(--acc-ink); background: var(--acc); border-radius: 6px; padding: 3px 10px; }
+.opt-done:hover { text-decoration: underline; }
+.content.play .opt.with-result .row-btns { padding-top: 1px; }
+@container board (max-width: 535px) {
+  .strike { grid-template-columns: 1fr; }
+}
+
+/* The quiet board keeps passive scores visible without opening the sheet. */
+fg-quick-checks { display: grid; gap: 8px; }
+.skill-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+.skill-strip button { display: grid; gap: 4px; padding: 9px 12px; text-align: left; border: 1px solid var(--a-line); border-radius: 9px; background: var(--a-panel); }
+.skill-strip button:hover, .skill-strip button.active { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 7%, var(--a-panel)); }
+.skill-strip b { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.skill-strip span { display: flex; align-items: center; gap: 4px; color: var(--a-muted); font-size: 11.5px; }
+.skill-strip strong { color: var(--acc); font: 600 16px var(--mono); margin-right: auto; }
+.skill-strip select { width: 100%; min-width: 0; padding-inline: 6px; }
+.skill-total { display: flex; flex-wrap: wrap; align-items: center; padding: 8px 10px; gap: 10px; background: color-mix(in srgb, var(--acc) 8%, var(--a-panel)); border-radius: 9px; }
+.skill-total strong { color: var(--acc); font-size: 25px; }
+.skill-total div { flex: 1 1 150px; min-width: 0; font-size: 13px; }
+.skill-total small { display: block; color: var(--a-muted); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }
+.skill-effects { display: flex; gap: 6px; align-items: center; color: var(--a-muted); font-size: 12.5px; }
+@container board (max-width: 690px) {
+  .skill-strip { gap: 5px; }
+  .skill-strip button { padding: 7px 8px; }
+  .skill-strip b { font-size: 12.5px; }
+}
+
+.content.play:not(.in-combat) { scroll-padding-top: 58px; }
+.play .timeline { position: sticky; top: -18px; padding-top: 10px; margin-top: -10px; z-index: 2; background: var(--a-bg); }
+.timeline .time-warn { color: var(--a-react); border-color: color-mix(in srgb, var(--a-react) 45%, var(--a-line)); }
+@container board (max-width: 640px) {
+  .play .timeline { gap: 5px; }
+  .play .timeline .btn { padding-inline: 6px; }
+  .play .timeline .time-warn { gap: 3px; }
+}
+.time-caution { font-size: 13px; line-height: 1.5; border-left: 2px solid var(--a-react); padding: 5px 12px; }
+.rest-sec.time-caution h4, .hint.time-caution { color: var(--a-react); }
+.hd-health { margin-left: auto; color: var(--a-hp); font-weight: 600; }
+.hd-summary { display: flex; align-items: baseline; justify-content: space-between; font-size: 13px; }
+.hd-summary button { display: inline-flex; align-items: center; gap: 5px; }
+.hd-invalid, .hd-preview { font-size: 12.5px; }
+.hd-invalid { color: var(--a-danger); }
+.hd-preview { color: var(--acc); }

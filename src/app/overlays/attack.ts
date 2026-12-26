@@ -4,7 +4,7 @@ import { lowestSlot, rollAdvice, shieldSpellUp } from '../../engine/derive';
 import { Action } from '../../engine/engine';
 import { Game } from '../game/game';
 import { probe } from '../screens/play/probe';
-import { Icon, sg, typing } from '../ui/ui';
+import { Icon, MOD_KEY, sg, typing } from '../ui/ui';
 
 type Step = 'roll' | 'shielded' | 'damage' | 'conc' | 'done';
 const STEPS = ['Attack roll', 'Reaction', 'Damage', 'Concentration'];
@@ -41,8 +41,9 @@ const STEPS = ['Attack roll', 'Reaction', 'Damage', 'Concentration'];
         @case ('roll') {
           <div class="atk-row">
             <label for="fg-atk-total">Attack total</label>
-            <input id="fg-atk-total" class="num" type="number" min="-10" max="99" [value]="total() ?? ''" (input)="setTotal($event)" (keydown.enter)="blur($event)">
+            <input id="fg-atk-total" class="num" type="number" min="-10" max="99" [value]="totalText()" (input)="totalText.set(val($event))" [attr.aria-invalid]="!!totalText() && total() === null" (keydown.enter)="acceptTotal($event)">
             @if (nat20()) { <span class="tag bad atk-tag"><fg-icon name="x" s />Natural 20</span> }
+            @else if (totalText() && total() === null) { <span class="tag bad" role="alert">Whole number from −10 to 99</span> }
             @else if (total() !== null) {
               @if (hits()) { <span class="tag bad atk-tag"><fg-icon name="x" s />Hits AC {{ ac() }}</span> }
               @else { <span class="tag good atk-tag"><fg-icon name="check" s />Misses AC {{ ac() }}</span> }
@@ -65,28 +66,28 @@ const STEPS = ['Attack roll', 'Reaction', 'Damage', 'Concentration'];
           @switch (outcome()) {
             @case ('none') {
               <div class="preview">
-                <span>Next</span><span>Type the total the DM announces, then <b>Enter</b>. The sheet says whether it hits and what can stop it.</span>
+                <span>Next</span><span>Enter the attack total to check it against AC. If you only know the damage, skip ahead.</span>
                 @if (shieldLine(); as l) { <span>{{ shieldName() }}</span><span>{{ l }}</span> }
               </div>
-              <div class="row-btns"><button class="btn" type="button" (click)="toDamage()">It hit, enter damage@if (game.settings().keys) {<kbd>T</kbd>}</button></div>
+              <div class="row-btns"><button class="btn" type="button" (click)="toDamage()">Skip to damage@if (game.settings().keys) {<kbd>T</kbd>}</button></div>
             }
             @case ('miss') {
               <div class="callout good">
                 <p><b>{{ total() }} misses AC {{ ac() }}.</b> Nothing to spend. If the DM still calls it a hit, enter the damage.</p>
-                <div class="row-btns"><button class="btn pri" type="button" (click)="game.close()">Back to the board</button><button class="btn" type="button" (click)="toDamage()">It hit anyway@if (game.settings().keys) {<kbd>T</kbd>}</button></div>
+                <div class="row-btns"><button class="btn pri" type="button" (click)="game.close()">Back to the board <kbd>⏎</kbd></button><button class="btn" type="button" (click)="toDamage()">It hit anyway@if (game.settings().keys) {<kbd>T</kbd>}</button></div>
               </div>
             }
             @case ('nat20') {
               <div class="callout bad">
                 <p><b>A natural 20 always hits.</b> @if (shieldOk()) { {{ shieldName() }} can’t turn it into a miss, so save the slot. } Critical hits roll double damage dice; the DM tells you the total.</p>
-                <div class="row-btns"><button class="btn pri" type="button" (click)="toDamage()">Enter damage@if (game.settings().keys) {<kbd>T</kbd>}</button></div>
+                <div class="row-btns"><button class="btn pri" type="button" (click)="toDamage()">Enter damage <kbd>⏎</kbd></button></div>
               </div>
             }
             @case ('shield') {
               <div class="callout">
                 <p><b>{{ shieldName() }} turns this into a miss.</b> +{{ acShield()! - ac() }} AC until the start of your next turn, against this attack too. Costs your reaction and a {{ ordinal(shieldSlot() ?? 1) }}-level slot ({{ slotsLeft() }} left).</p>
                 <div class="row-btns">
-                  <button class="btn pri" type="button" (click)="castShield()"><fg-icon name="shield" s />Cast {{ shieldName() }}@if (game.settings().keys) {<kbd>S</kbd>}</button>
+                  <button id="fg-atk-shield" class="btn pri" type="button" (click)="castShield()"><fg-icon name="shield" s />Cast {{ shieldName() }}@if (game.settings().keys) {<kbd>S</kbd>}</button>
                   <button class="btn" type="button" (click)="toDamage()">Take the hit@if (game.settings().keys) {<kbd>T</kbd>}</button>
                 </div>
               </div>
@@ -95,10 +96,10 @@ const STEPS = ['Attack roll', 'Reaction', 'Damage', 'Concentration'];
             @case ('hit') {
               <div class="callout bad">
                 <p><b>{{ total() }} hits AC {{ ac() }}.</b>
-                  @if (shieldOk() && acShield() !== null) { It beats {{ acShield() }} even with {{ shieldName() }}, so save the slot. }
+                  @if (shieldOk() && acShield() !== null) { It still hits AC {{ acShield() }} with {{ shieldName() }}. Save the slot. }
                   @else if (shieldLine(); as l) { {{ l }} }
                 </p>
-                <div class="row-btns"><button class="btn pri" type="button" (click)="toDamage()">Enter damage@if (game.settings().keys) {<kbd>T</kbd>}</button></div>
+                <div class="row-btns"><button class="btn pri" type="button" (click)="toDamage()">Enter damage <kbd>⏎</kbd></button></div>
               </div>
             }
           }
@@ -117,9 +118,13 @@ const STEPS = ['Attack roll', 'Reaction', 'Damage', 'Concentration'];
         }
 
         @case ('damage') {
+          @if (!acted()) {
+            <button class="link atk-back" type="button" (click)="backToTotal()">← Edit attack roll</button>
+          }
           <form class="atk-row" (submit)="$event.preventDefault(); applyDamage()">
             <label for="fg-atk-dmg">Damage</label>
-            <input id="fg-atk-dmg" class="num" type="number" min="1" max="999" [value]="dmg() ?? ''" (input)="setDmg($event)">
+            <input id="fg-atk-dmg" class="num" type="number" min="1" max="999" [value]="damageText()" (input)="damageText.set(val($event))" [attr.aria-invalid]="!!damageText() && dmg() === null">
+            @if (damageText() && dmg() === null) { <span class="tag bad" role="alert">Whole number from 1 to 999</span> }
             @if (dmgProbe(); as p) {
               @if (p.ok) { <span class="tag bad atk-tag num">{{ s().hp }}{{ s().temp ? ' +' + s().temp : '' }} → {{ p.state.hp }}{{ p.state.temp ? ' +' + p.state.temp : '' }} HP</span> }
             }
@@ -180,7 +185,7 @@ const STEPS = ['Attack roll', 'Reaction', 'Damage', 'Concentration'];
         }
       }
 
-      <div class="sheet-foot"><span>@if (acted()) {Changes are saved · <kbd>⌘Z</kbd> undoes} @else {<kbd>esc</kbd> closes without changes}</span><span><fg-icon name="scroll" s />Logged to the session journal</span></div>
+      <div class="sheet-foot"><span>@if (acted()) {Changes saved · <kbd>{{ mod }}Z</kbd> to undo} @else {<kbd>esc</kbd> closes without changes}</span><span><fg-icon name="scroll" s />Logged to the session journal</span></div>
     </div>
   `,
 })
@@ -190,16 +195,19 @@ export class AttackSheet {
   protected readonly n = this.game.n;
   protected readonly ac = this.game.ac;
   protected readonly sg = sg;
+  protected readonly mod = MOD_KEY;
   protected readonly ordinal = ordinal;
   /** Only the steps with a decision in them: no Reaction step without Shield, no Concentration step without a spell. */
   protected readonly steps = computed(() => STEPS.filter(l =>
     (l !== 'Reaction' || !!this.shieldSpell()) && (l !== 'Concentration' || !!this.s().conc || !!this.concBefore())));
 
   protected readonly step = signal<Step>('roll');
-  protected readonly total = signal<number | null>(null);
+  protected readonly totalText = signal('');
+  protected readonly total = computed(() => this.whole(this.totalText(), -10, 99));
   protected readonly nat20 = signal(false);
   protected readonly src = signal('');
-  protected readonly dmg = signal<number | null>(null);
+  protected readonly damageText = signal('');
+  protected readonly dmg = computed(() => this.whole(this.damageText(), 1, 999));
   protected readonly acted = signal(false);
   protected readonly usedSlot = signal<number | null>(null);
   private readonly hpBefore = signal<number | null>(null);
@@ -270,7 +278,7 @@ export class AttackSheet {
   protected readonly idx = computed(() => {
     const at = (() => {
       switch (this.view()) {
-        case 'roll': return this.total() === null && !this.nat20() ? 0 : 1;
+        case 'roll': return this.outcome() === 'shield' ? 1 : 0;
         case 'damage': return 2;
         case 'conc': return 3;
         default: return 4;
@@ -335,6 +343,7 @@ export class AttackSheet {
     const lines: string[] = [];
     const before = this.hpBefore();
     if (this.game.dead()) lines.push(`${this.game.def().short} is dead.`, 'Undo is available if that was a mistake.');
+    else if (s.hp <= 0 && s.death.stable) lines.push('Stable at 0 HP.');
     else if (s.hp <= 0) lines.push('You’re at 0 HP: unconscious and dying.', 'Roll a death save at the start of each of your turns.');
     else if (before !== null) lines.push(`${before} → ${s.hp} HP${s.temp ? ` (+${s.temp} temp)` : ''}.`);
     const was = this.concBefore();
@@ -349,18 +358,27 @@ export class AttackSheet {
   });
 
   // ── Handlers ────────────────────────────────────────────────────
-  protected setTotal(e: Event): void {
-    const raw = this.val(e).trim();
-    const v = Math.floor(Number(raw));
-    this.total.set(raw === '' || !Number.isFinite(v) ? null : v);
+  private whole(raw: string, min: number, max: number): number | null {
+    const n = Number(raw);
+    return raw.trim() && Number.isInteger(n) && n >= min && n <= max ? n : null;
   }
 
-  protected setDmg(e: Event): void {
-    const v = Math.floor(Number(this.val(e)));
-    this.dmg.set(Number.isFinite(v) && v > 0 ? v : null);
+  protected acceptTotal(e: Event): void {
+    e.preventDefault();
+    if ((e as KeyboardEvent).repeat || (e as KeyboardEvent).isComposing) return;
+    switch (this.outcome()) {
+      case 'none': return;
+      case 'miss': this.game.close(); return;
+      // Focus the choice without spending a reaction or slot on Enter.
+      case 'shield': document.getElementById('fg-atk-shield')?.focus(); return;
+      default: this.toDamage();
+    }
   }
 
-  protected blur(e: Event): void { (e.target as HTMLElement).blur(); }
+  protected backToTotal(): void {
+    this.step.set('roll');
+    this.focusNext('fg-atk-total');
+  }
 
   /** Apply an action whose result this sheet shows: no toast, keep its rules notice for the summary. */
   private run(a: Action): boolean {
@@ -378,7 +396,7 @@ export class AttackSheet {
     this.hpBefore.set(null);
     this.concBefore.set(null);
     this.acted.set(false);
-    this.dmg.set(null);
+    this.damageText.set('');
     this.step.set('roll');
     this.focusNext('fg-atk-total');
   }
@@ -450,11 +468,12 @@ export class AttackSheet {
   protected concResult(success: boolean): void {
     this.flashPending.set(null);
     this.run({ type: 'concSave', success });
-    this.focusNext('fg-atk-done');
+    this.focusNext('fg-atk-conc', 'fg-atk-done');
   }
 
   onKey(e: KeyboardEvent): void {
-    if (e.repeat || e.isComposing || !this.game.settings().keys || typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.repeat || e.isComposing || !this.game.settings().keys || this.game.pendingPhysical() ||
+        (typing(e.target) && (e.target as HTMLElement).id !== 'fg-atk-total') || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
     const st = this.view();
     if (k === 's') {

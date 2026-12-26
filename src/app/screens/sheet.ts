@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { ABILITIES, Ability, EXHAUSTION, signed } from '../../engine/core';
 import { preparedLimit } from '../../engine/derive';
+import { CheckRolls } from '../game/check-rolls';
 import { Game } from '../game/game';
 import { Icon, FocusOnRender } from '../ui/ui';
 
@@ -57,9 +58,9 @@ import { Icon, FocusOnRender } from '../ui/ui';
         </div>
         @if (n().half) { <p class="hint">Jack of All Trades: {{ sg(n().half) }} on checks without proficiency, initiative included.</p> }
         <dl class="kv">
-          <dt>Passive Perception</dt><dd class="num">{{ n().passivePerception }}</dd>
-          <dt>Passive Investigation</dt><dd class="num">{{ n().passiveInvestigation }}</dd>
-          <dt>Passive Insight</dt><dd class="num">{{ n().passiveInsight }}</dd>
+          <dt>Passive Perception</dt><dd class="num">{{ n().passivePerception + checks.passiveAdjustment() }}</dd>
+          <dt>Passive Investigation</dt><dd class="num">{{ n().passiveInvestigation + checks.passiveAdjustment() }}</dd>
+          <dt>Passive Insight</dt><dd class="num">{{ n().passiveInsight + checks.passiveAdjustment() }}</dd>
         </dl>
       </section>
 
@@ -191,6 +192,7 @@ import { Icon, FocusOnRender } from '../ui/ui';
 })
 export class SheetScreen {
   protected readonly game = inject(Game);
+  protected readonly checks = inject(CheckRolls);
   protected readonly def = this.game.def;
   protected readonly s = this.game.state;
   protected readonly n = this.game.n;

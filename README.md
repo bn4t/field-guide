@@ -3,10 +3,15 @@
 Field Guide is an unofficial desktop companion for D&D 5e. It includes two anonymous demos, a level 7 Artillerist Artificer and a level 5 College of Glamour Bard. The rules engine uses 2014 rules. You can play either demo in several independent games and sessions.
 
 - **Play board**: the turn as four tokens (action, bonus action, movement, reaction), options ranked from the live state, the incoming-attack sheet with Shield and concentration saves.
+- **Quick checks** on Play show five skill modifiers and passive scores. Choose **Customize** to change the skills for this game. Add an ally’s d4 or use Flash of Genius after a roll. **More** opens the same result in Checks & saves.
+- **Notes** opens with J when single-key shortcuts are enabled. It autosaves to your character sheet. Press ⌘Enter to log a selection or the current line to the journal, or type `note Meet Nera at midnight` in the HUD or command palette. In the journal, filter by **Notes** to search and copy matching clues.
+- **Time and rests** show which timers will run out and when. On Play, +1 min and +10 min ask for confirmation if an effect would end or a short rest is open. During a short rest, enter the face of a Hit Die to preview healing, including the Constitution modifier and HP cap.
 - **Rules engine**: every change goes through a pure, tested engine (`src/engine/`) that knows the in-game clock. Rounds, rests, rituals and casting times move time, and spells, conditions, Cannon and effects expire on their own.
-- **Keyboard first**: ⌘K does anything (`-12` takes damage, `+7` heals, `stealth` rolls, `adv` sets the next roll). ⌘1 to ⌘7 switch screens, A/B/R/M spend turn tokens, H opens the attack sheet, E ends the turn, ⌘Z undoes.
+- **Keyboard shortcuts** include ⌘K for commands (`-12` takes damage, `+7` heals, `stealth` rolls), ⌘1 to ⌘7 for screens and ⌘Z for undo. Use Ctrl on Windows and Linux. On Play, N starts your turn, A/B/R mark actions, M focuses movement and E ends the turn.
+- **Incoming attacks** open with H. Type the attack total and press Enter. If Shield could prevent the hit, choose S to cast it or T to take the hit. Entering damage previews your remaining HP and any concentration save.
 - **Compact HUD**: a small always-on-top window (⇧⌘H) for playing over a map or a video call.
-- **Dice tray**: digital rolls with advantage and disadvantage, or type the faces of your physical dice.
+- **Dice tray** shares the last 20 rolls of the active session across the main window and HUD. Click the latest result to see the history. Combat cards keep the attack and damage together until you choose Done or change turns.
+- **Physical dice** preview the total as you type. Enter faces in the order shown, separated by spaces, or use `=23` for a final total. Death saves, Hit Dice and Song of Rest require the natural face. Escape skips the roll and keeps any spent action. To reverse a cast or attack, use its Undo button in the dice prompt.
 - **Session journal**: every event, roll and rest is logged per session, with a recap of last session.
 - **Files you own**: saves live in `~/Documents/Field Guide Demo/data`, written atomically, with dated backups in `~/Documents/Field Guide Demo/backups` (the newest 30 are kept).
 
@@ -53,6 +58,7 @@ npm test -- --watch=false   # Angular unit tests (Game service, command palette)
 npm run test:electron  # Electron main process: store, backups, protocol, menus
 npm run build
 npm run electron:smoke # quits with both windows open using throwaway data
+FIELD_GUIDE_SMOKE_PLAY=1 npm run electron:smoke # attack and enter damage across both windows
 FIELD_GUIDE_SMOKE_WIKI=1 npm run electron:smoke # search the generated wiki
 FIELD_GUIDE_SMOKE_CLOSE=1 npm run electron:smoke # closes the last window
 ```

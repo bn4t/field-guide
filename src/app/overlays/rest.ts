@@ -1,9 +1,10 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, afterNextRender, computed, inject, signal } from '@angular/core';
 import { HOUR, formatClock, formatTimeOfDay, ordinal } from '../../engine/core';
 import { CharacterState } from '../../engine/state';
 import { Game } from '../game/game';
 import { HitDice } from '../screens/play/hit-dice';
-import { probe } from '../screens/play/probe';
+import { probe, timeChanges } from '../screens/play/probe';
 import { Icon, sg } from '../ui/ui';
 
 interface Change { label: string; from: string; to: string }
@@ -12,7 +13,7 @@ interface Change { label: string; from: string; to: string }
 @Component({
   selector: 'fg-rest',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, HitDice],
+  imports: [Icon, HitDice, NgTemplateOutlet],
   host: { style: 'display: contents' },
   template: `
     <div class="scrim" (click)="game.close()"></div>
@@ -27,6 +28,14 @@ interface Change { label: string; from: string; to: string }
         <button type="button" [attr.aria-pressed]="kind() === 'long'" (click)="switchTo('long')">Long rest · 8 hours</button>
       </div>
 
+      <ng-template #duringRest>
+        @if (changes().length) {
+          <section class="rest-sec time-caution">
+            <h4>During this rest</h4>
+            @for (change of changes(); track $index) { <p>{{ change.text }}</p> }
+          </section>
+        }
+      </ng-template>
       @if (kind() === 'short') {
         @if (s().rest) {
           <fg-hit-dice [inDialog]="true" />
@@ -37,13 +46,14 @@ interface Change { label: string; from: string; to: string }
             @if (shortBack().length) {
               <dl class="kv">@for (c of shortBack(); track c.label) {<dt>{{ c.label }}</dt><dd class="num">{{ c.from }} → <b>{{ c.to }}</b></dd>}</dl>
             } @else {
-              <p class="hint">Nothing of {{ def().short }}’s recharges on a short rest. Spending Hit Dice is the benefit.</p>
+              <p class="hint">No spent features to recover.@if (s().hitDice && s().hp < game.hpMax()) { You can spend Hit Dice after the rest.}</p>
             }
           </section>
+          <ng-container [ngTemplateOutlet]="duringRest" />
           @if (def().songOfRest; as die) {
             <button class="chk ok rest-chk" type="button" [attr.aria-pressed]="song()" (click)="song.set(!song())"><i>@if (song()) {<fg-icon name="check" s />}</i>{{ def().short }} performs Song of Rest: +1{{ die }} for everyone who spends a Hit Die</button>
           }
-          <p class="hint">Afterwards: spend Hit Dice, {{ s().hitDice }} of {{ def().level }} left, d{{ def().hitDie }}{{ sg(n().mods.con) }} each. HP {{ s().hp }}/{{ game.hpMax() }}.</p>
+          <p class="hint">{{ s().hp }}/{{ game.hpMax() }} HP · {{ s().hitDice }}/{{ def().level }} Hit Dice left · d{{ def().hitDie }}{{ sg(n().mods.con) }} each</p>
           <div class="foot">
             <span class="l">{{ clock() }} → {{ shortProbe().ok ? at(shortProbe().state) : '…' }}</span>
             <button class="btn ghost" type="button" (click)="game.close()">Cancel</button>
@@ -73,7 +83,7 @@ interface Change { label: string; from: string; to: string }
           @if (longChanges().length) {
             <dl class="kv">@for (c of longChanges(); track c.label) {<dt>{{ c.label }}</dt><dd class="num">{{ c.from }} → <b>{{ c.to }}</b></dd>}</dl>
           } @else { <p class="hint">Everything is already full.</p> }
-          @if (s().conc) { <p class="hint warn">Concentration on {{ s().conc!.spell }} ends when you fall asleep.</p> }
+          <ng-container [ngTemplateOutlet]="duringRest" />
           @if (prepared()) { <p class="hint">After the rest you can change your prepared spells for 1 hour.</p> }
           <p class="hint">At least 6 of the 8 hours asleep. An hour of fighting or similar activity interrupts it.</p>
         </section>
@@ -125,7 +135,12 @@ export class RestDialog {
     const p = this.shortProbe();
     return this.def().resources.filter(r => !r.internal && r.recharge === 'short').map(r => ({
       label: r.name, from: String(s.resources[r.id] ?? 0), to: String(p.ok ? p.state.resources[r.id] ?? r.max : r.max),
-    }));
+    })).filter(c => c.from !== c.to);
+  });
+
+  protected readonly changes = computed(() => {
+    const preview = this.kind() === 'short' ? this.shortProbe() : this.longPreview();
+    return preview ? timeChanges(preview, this.game.now()) : [];
   });
 
   // Long rest

@@ -30,7 +30,7 @@ const PRONE: { id: Terrain; label: string }[] = [
     <span class="tok-h"><i class="dot"></i>
       @if (prone()) {
         <span class="mv-crawl" title="While prone, every foot costs 2: crawling">Crawling ×2</span>
-        <button class="mv-lnk" type="button" [title]="standTitle()" (click)="game.act({ type: 'standUp' })">Stand up</button>
+        <button class="mv-lnk" type="button" [disabled]="!canStand()" [title]="standTitle()" (click)="game.act({ type: 'standUp' })">Stand up</button>
       } @else {
         Movement
       }
@@ -47,9 +47,9 @@ const PRONE: { id: Terrain; label: string }[] = [
     </div>
     <form class="mini-btns" (submit)="$event.preventDefault(); typed(feet)">
       <input #feet id="fg-move" class="mv-in num" type="number" min="1" max="999" placeholder="ft" aria-label="Feet to move, then Enter"
-        title="Type feet and press Enter to move" (keydown.escape)="feet.blur()">
-      <button type="button" title="Move 5 ft" (click)="move(5)">−5</button>
-      <button type="button" title="Move 10 ft" (click)="move(10)">−10</button>
+        [disabled]="!game.moveLeft()" title="Type feet and press Enter to move" (keydown.escape)="feet.blur()">
+      <button type="button" [disabled]="!canMove5()" title="Move 5 ft" (click)="move(5)">−5</button>
+      <button type="button" [disabled]="!canMove10()" title="Move 10 ft" (click)="move(10)">−10</button>
       <span class="sp"></span>
       <select class="mv-t" aria-label="Terrain" [title]="'Terrain: ' + terrainLabel()" (change)="setTerrain($event)">
         @for (t of options(); track t.id) { <option [value]="t.id" [selected]="t.id === effective()">{{ t.label }}</option> }
@@ -75,17 +75,26 @@ export class MoveToken {
     return lim ? (this.game.moveLeft() / lim) * 100 : 0;
   });
   /** What standing up costs, as the engine charges it. */
+  private readonly stand = computed(() => probe(this.game.def(), this.game.state(), { type: 'standUp' }));
+  protected readonly canStand = computed(() => this.stand().ok);
   protected readonly standCost = computed(() => {
     const s = this.game.state();
-    const p = probe(this.game.def(), s, { type: 'standUp' });
+    const p = this.stand();
     return p.ok ? (p.state.combat?.move ?? 0) - (s.combat?.move ?? 0) : Math.floor(this.game.speed() / 2);
   });
   protected readonly standTitle = computed(() => {
-    const p = probe(this.game.def(), this.game.state(), { type: 'standUp' });
+    const p = this.stand();
     return p.ok ? `Standing up costs half your speed: ${this.standCost()} ft` : p.error ?? '';
   });
 
   protected setTerrain(e: Event): void { this.terrain.set((e.target as HTMLSelectElement).value as Terrain); }
+
+  protected readonly canMove5 = computed(() => this.canMove(5));
+  protected readonly canMove10 = computed(() => this.canMove(10));
+
+  private canMove(feet: number): boolean {
+    return probe(this.game.def(), this.game.state(), { type: 'move', feet, terrain: this.effective() }).ok;
+  }
 
   protected move(feet: number): boolean {
     return this.game.act({ type: 'move', feet, terrain: this.effective() }, { quiet: true });

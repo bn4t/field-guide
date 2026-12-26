@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { CONDITIONS, EXHAUSTION, formatRemaining, ordinal } from '../../engine/core';
 import { cannonMax, handItem, hasCondition } from '../../engine/derive';
+import { apply } from '../../engine/engine';
 import { Game } from '../game/game';
 import { Icon, Pips, sg } from '../ui/ui';
 
@@ -26,24 +27,29 @@ import { Icon, Pips, sg } from '../ui/ui';
         @else { <span class="tag">Hit Dice {{ s().hitDice }}/{{ def().level }}</span> }
       </div>
       <div class="bar" [class.low]="s().hp <= max() / 3"><i [style.width.%]="hpPct()"></i>@if (s().temp > 0) {<i class="tmp" [style.width.%]="tempPct()"></i>}</div>
-      <form class="hp-ctl" (submit)="$event.preventDefault()">
-        <button class="dmg" type="button" [disabled]="!amount()" (click)="hp(-1)"><fg-icon name="minus" s />Damage</button>
-        <input id="fg-hp-amt" class="num" type="number" min="1" max="999" [value]="amount() ?? ''" placeholder="0" aria-label="Damage or healing amount" (input)="setAmount($event)" (keydown.enter)="hp(-1)" (keydown.shift.enter)="hp(1)">
-        <button class="heal" type="button" [disabled]="!amount()" (click)="hp(1)"><fg-icon name="plus" s />Heal</button>
+      <form class="hp-ctl" novalidate (submit)="$event.preventDefault()">
+        <button class="dmg" type="button" [disabled]="!amount()" (click)="hp(-1, field)"><fg-icon name="minus" s />Damage</button>
+        <input #field id="fg-hp-amt" class="num" type="number" min="1" max="999" placeholder="0" aria-label="Damage or healing amount"
+          aria-describedby="hp-hint" [attr.aria-invalid]="invalid()" (input)="setAmount(field)"
+          (keydown.enter)="$event.preventDefault(); hp(-1, field)" (keydown.shift.enter)="$event.preventDefault(); hp(1, field)">
+        <button class="heal" type="button" [disabled]="!amount()" (click)="hp(1, field)"><fg-icon name="plus" s />Heal</button>
       </form>
-      <div class="hp-hint">
-        @if (game.edit()) {
+      <div class="hp-hint" id="hp-hint" aria-live="polite">
+        @if (invalid()) {
+          <span class="bad">Use a whole number from 1 to 999.</span>
+        } @else if (preview(); as next) {
+          <span><code>Enter</code> <b class="bad">{{ next.damage }}</b></span>
+          <span><code>Shift+Enter</code> <b class="ok">{{ next.heal }}</b></span>
+        } @else if (game.edit()) {
           <span>Temp <input class="edit-num" type="number" min="0" [value]="s().temp" aria-label="Temporary HP" (change)="edit('temp', $event)"></span>
           <span>Hit Dice <input class="edit-num" type="number" min="0" [max]="def().level" [value]="s().hitDice" aria-label="Hit Dice" (change)="edit('hitDice', $event)"></span>
         } @else {
-          @if (amount()) {
-            <span>Enter to damage · Shift+Enter to heal</span>
-          } @else if (game.settings().keys) {
-            <span>Type <code>−12</code> or <code>+7</code></span>
+          @if (game.settings().keys) {
+            <span>Shortcuts <code>−12</code> / <code>+7</code></span>
           } @else {
             <span>Enter an amount above</span>
           }
-          @if (!amount()) { <span>{{ s().temp > 0 ? 'Hit Dice ' + s().hitDice + '/' + def().level : 'No temp HP' }}</span> }
+          <span>{{ s().temp > 0 ? 'Hit Dice ' + s().hitDice + '/' + def().level : 'No temp HP' }}</span>
         }
       </div>
     </section>
@@ -247,18 +253,33 @@ export class Inspector {
   protected exhaustionText(): string { return EXHAUSTION.slice(1, this.s().exhaustion + 1).join(' · '); }
   protected remaining(at: number): string { return formatRemaining(Math.max(0, at - this.game.now())); }
 
-  protected setAmount(e: Event): void {
-    const v = Math.floor(Number((e.target as HTMLInputElement).value));
-    this.amount.set(v > 0 ? Math.min(999, v) : null);
+  protected readonly invalid = signal(false);
+  protected readonly preview = computed(() => {
+    const amount = this.amount();
+    if (!amount) return null;
+    const s = this.s();
+    const hit = apply(this.def(), s, { type: 'damage', amount }).state;
+    const heal = apply(this.def(), s, { type: 'heal', amount }).state;
+    const dc = hit.concSaves[s.concSaves.length];
+    const damage = hit.death.dead ? 'Dead' : hit.death.f > s.death.f ? '+1 failure'
+      : hit.hp + ' HP' + (dc ? ' · DC ' + dc : hit.temp ? ' + ' + hit.temp + ' temp' : '');
+    return { damage, heal: heal.death.dead ? 'Dead' : heal.hp + ' HP' };
+  });
+
+  protected setAmount(field: HTMLInputElement): void {
+    const valid = field.validity.valid && Number.isInteger(field.valueAsNumber);
+    this.invalid.set(!valid && (field.value !== '' || field.validity.badInput));
+    this.amount.set(valid ? field.valueAsNumber : null);
   }
 
-  protected hp(sign: 1 | -1): void {
+  protected hp(sign: 1 | -1, field: HTMLInputElement): void {
     const v = this.amount();
-    if (!v) { this.game.toast('Type an amount first.', 'bad'); return; }
-    if (sign < 0) this.game.damage(v); else this.game.heal(v);
+    if (!v) { this.invalid.set(true); return; }
+    const applied = sign < 0 ? this.game.damage(v) : this.game.heal(v);
+    if (!applied) return;
     this.amount.set(null);
-    const el = document.getElementById('fg-hp-amt') as HTMLInputElement | null;
-    if (el) el.value = '';
+    field.value = '';
+    field.blur();
   }
 
   /** Death saves live on the Play board; take you there and focus them. */

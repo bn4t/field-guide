@@ -1,3 +1,4 @@
+import { formatDuration } from '../../../engine/core';
 import { CharacterDef } from '../../../engine/defs';
 import { Action, GameEvent, RefusalCode, apply } from '../../../engine/engine';
 import { CharacterState } from '../../../engine/state';
@@ -16,6 +17,14 @@ export interface Probe {
   state: CharacterState;
   events: GameEvent[];
   notice: string | null;
+}
+
+// A long skip can end several timers. Show the first consequence first, relative to now.
+export function timeChanges(result: Probe, now: number): { text: string; tone?: GameEvent['tone'] }[] {
+  if (!result.ok) return [];
+  return result.events.filter(e => e.kind !== 'time' && e.kind !== 'rest')
+    .sort((a, b) => a.at - b.at)
+    .map(e => ({ text: (e.at > now ? 'In ' + formatDuration(e.at - now) + ' · ' : '') + (e.preview ?? e.text), tone: e.tone }));
 }
 
 /** A pretend fix for a refusal, so the next blocker (if any) shows up. Null when it can't be pretended away. */

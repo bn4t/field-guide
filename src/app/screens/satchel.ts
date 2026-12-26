@@ -419,7 +419,7 @@ export class SatchelScreen {
     if (!this.game.act({ type: 'useResource', resource: r.id, use: u.id })) return;
     const spec = u.roll;
     if (spec) {
-      this.game.roll({ label: u.label, spec, mode: 'normal', ...(u.heals ? { then: (res: RollResult) => this.healOffer.set({ label: u.label, total: res.total, source: r.name }) } : {}) });
+      this.game.roll({ undoAction: 'use', label: u.label, spec, mode: 'normal', ...(u.heals ? { then: (res: RollResult) => this.healOffer.set({ label: u.label, total: res.total, source: r.name }) } : {}) });
     }
   }
 

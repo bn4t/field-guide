@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="dusk" viewBox="0 0 1100 210" width="1100" height="210">
+  <title>The keep above the vale</title>
+  <style>
+    svg { --night:#163449; --sky:#519b9d; --haze:#ffda99; --ridge:#4a8387; --hill:#245366; --wood:#103544; --ink:#081f2c; --light:#97d8c4 }
+    svg:target { --night:#312344; --sky:#995475; --haze:#ffbc89; --ridge:#9c5c76; --hill:#633e64; --wood:#382846; --ink:#1a172f; --light:#f6aab2 }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="var(--night)"/><stop offset=".42" stop-color="var(--sky)"/>
+      <stop offset=".74" stop-color="var(--haze)"/><stop offset="1" stop-color="var(--ridge)"/>
+    </linearGradient>
+    <radialGradient id="dawn">
+      <stop stop-color="#fff2b4" stop-opacity=".85"/><stop offset=".34" stop-color="var(--haze)" stop-opacity=".55"/>
+      <stop offset="1" stop-color="var(--haze)" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="var(--light)" stop-opacity="0"/><stop offset="1" stop-color="var(--light)" stop-opacity=".72"/>
+    </linearGradient>
+    <path id="fir" d="M0 0-4 17-2 16-8 28-4 26-11 38-5 36-14 49-7 47-17 61-8 57-19 72-3 69-2 82H2L3 69 18 73 10 62 16 63 6 47 14 50 5 35 11 38 3 24 8 27 2 14 4 16Z"/>
+    <g id="grove">
+      <use href="#fir" transform="translate(0 12) scale(.64)"/><use href="#fir" x="16"/>
+      <use href="#fir" transform="translate(34 22) scale(.72)"/><use href="#fir" transform="translate(48 11) scale(.9)"/>
+      <path d="M-10 58 63 63V160H-10Z"/>
+    </g>
+    <g id="tower">
+      <path fill="var(--wood)" d="M0 0V-58L-3-61V-67L7-94 18-67V-61L15-58V0Z"/>
+      <path fill="var(--ink)" d="M5-61H18L15-58V0H5ZM-4-66 7-97 19-66Z"/>
+      <path fill="#ffdc91" d="M1-54H3V-47H1ZM9-54H11V-48H9ZM9-34H11V-29H9Z"/>
+      <path stroke="var(--ink)" d="M7-91V-105"/>
+    </g>
+    <path id="star" d="M0-6 1-1 5 0 1 1 0 6-1 1-5 0-1-1Z" fill="#fff3ca"/>
+    <g id="arch" fill="var(--wood)">
+      <path d="M0 0H39V71H36V30C36 18 29 11 19 8 9 11 3 18 3 30V71H0Z"/>
+      <path stroke="var(--wood)" stroke-width="2" d="M-1-3H40"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H1100V210H0Z"/>
+  <ellipse fill="url(#dawn)" cx="691" cy="99" rx="239" ry="147"/>
+  <g fill="#fff5cd">
+    <circle cx="689" cy="80" r="41"/>
+    <circle cx="689" cy="80" r="48" fill="none" stroke="#fff4bf" opacity=".54"/>
+    <use href="#star" x="970" y="28"/><use href="#star" x="515" y="42"/><use href="#star" x="631" y="23"/>
+    <path d="M473 20h2v2h-2zm62 51h2v2h-2zm23-38h2v2h-2zm18 12h2v2h-2zm13-34h2v2h-2zm143 25h2v2h-2zm-81-27h2v2h-2zm120 29h2v2h-2zm79-23h2v2h-2zm43 20h2v2h-2zm23-14h2v2h-2zm30 35h2v2h-2zm59-47h2v2h-2z"/>
+    <path opacity=".38" d="M448 65 535 58 561 62 618 67ZM678 104 767 97 810 105ZM871 66 936 59 959 62 1024 66Z"/>
+  </g>
+  <!-- Snow and long shadows on the far ridge. -->
+  <path fill="var(--ridge)" d="M0 48 370 97 458 49 496 83 542 71 576 95 591 85 622 113 639 107 663 125 715 89 733 100 781 56 843 108 881 93 931 52 974 81 1040 31 1100 80V210H0Z"/>
+  <path fill="var(--haze)" opacity=".78" d="m458 49 38 34 46-12 34 24-31-16 5 13-14-9-38 13-17-6-13-21-4 5ZM591 85l31 28-18-9-5 2ZM715 89l-52 36 43-17-1-5 9-5ZM781 56l-48 44 35-22-2 11 15-19 8 6ZM931 52l-50 41 31-15 6 3 4-15 10 4 3-9 16 8Z"/>
+  <path fill="var(--hill)" d="M0 62 334 40 396 80 438 75 490 108 525 102 598 141 619 138 656 153 700 135 743 126 863 145 939 100 950 103 1022 71 1100 61V210H0Z"/>
+  <path fill="url(#mist)" d="M0 112H1100V204H0Z"/>
+  <g fill="var(--wood)">
+    <use href="#grove" transform="translate(555 141) scale(.34)"/><use href="#grove" transform="translate(580 146) scale(.34)"/>
+    <use href="#grove" transform="translate(615 159) scale(.24)"/>
+    <path d="M490 131 634 171 674 177 704 191 752 195 753 210H490Z"/>
+  </g>
+  <g transform="translate(819 137)">
+    <use href="#tower" transform="translate(-51 -2) scale(.56)"/>
+    <use href="#tower" transform="translate(-32 0) scale(.82)"/>
+    <use href="#tower" transform="translate(-8 -6) scale(1.12)"/>
+    <use href="#tower" transform="translate(15 -3) scale(.65)"/>
+    <use href="#tower" transform="translate(35 3) scale(.88)"/>
+    <path fill="var(--wood)" d="M-61 8V-18H-44V-25L-19-47 10-24H30V-33H47V10Z"/>
+    <path fill="var(--ink)" d="M-51-23-20-49 9-47 30-22H-14L-21-32-30-23ZM-13-24H36V11H-13Z"/>
+    <use href="#tower" transform="translate(-42 14) scale(.5)"/>
+    <use href="#tower" transform="translate(5 12) scale(.63)"/>
+    <path fill="#ffdc91" d="M-21-26h3v9h-3zM-27-10h2v5h-2zm6 0h2v5h-2zm6 0h2v5h-2zM20-16h3v6h-3zm7 0h3v6h-3z"/>
+    <path fill="#ec9764" d="M0-122Q10-129 26-120 15-125 0-115Z"/>
+  </g>
+  <g transform="translate(605 148)">
+    <use href="#arch"/><use href="#arch" x="39"/><use href="#arch" x="78"/><use href="#arch" x="117"/>
+  </g>
+  <path fill="var(--wood)" d="M692 210 722 188 716 183 728 173 730 144 750 139 754 130 789 133 822 141 869 128 926 147 1006 153V210Z"/>
+  <path fill="var(--ink)" d="M732 210 754 187 748 180 781 163 783 151 821 138 862 132 874 128 883 131 925 110 947 114 982 95 1100 92V210Z"/>
+  <path fill="url(#mist)" opacity=".67" d="M550 156H1100V210H550Z"/>
+  <g fill="var(--ink)">
+    <use href="#grove" transform="translate(434 77) scale(1.24)"/><use href="#grove" transform="translate(504 103) scale(.84)"/>
+    <use href="#grove" transform="translate(551 122) scale(.76)"/><use href="#grove" transform="translate(591 153) scale(.6)"/>
+    <use href="#grove" transform="translate(628 180) scale(.42)"/>
+    <path d="M0 92 359 58 463 109 541 169 616 180 692 210H0ZM776 210 838 188 914 177 1037 133 1100 85V210Z"/>
+    <use href="#grove" transform="translate(850 156) scale(.48)"/><use href="#grove" transform="translate(881 126) scale(.81)"/>
+    <use href="#grove" transform="translate(932 107) scale(.92)"/><use href="#grove" transform="translate(979 41) scale(1.65)"/>
+    <use href="#grove" transform="translate(1040 -9) scale(2.24)"/>
+    <path d="M585 65q9 0 12 5 2-7 13-8-10 4-12 11-7-7-13-8M609 52q7 0 9 3 2-6 10-6-8 3-9 9-5-5-10-6M622 76q6-1 9 2 0-5 8-6-7 4-7 9-5-4-10-5"/>
+  </g>
+</svg>

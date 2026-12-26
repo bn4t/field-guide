@@ -71,7 +71,7 @@ type FormId = CannonFormDef['id'];
           <div class="row-btns">
             <button class="btn pri" type="button" (click)="activate()"><fg-icon name="bolt" s />Activate {{ cd.name }}@if (c.form === 'protector' && !protectAmt()) {<span class="x">rolls {{ form()?.rolls?.[0]?.spec }}</span>}</button>
             @for (r of form()?.rolls ?? []; track r.label) {
-              <button class="btn" type="button" (click)="rollForm(r)"><fg-icon name="dice" s />{{ r.label }} <span class="x">{{ r.spec }}</span></button>
+              <button class="btn" type="button" (click)="rollForm(r)"><fg-icon name="dice" s />{{ r.label }} <span class="x">{{ r.kind === 'attack' ? game.attackRoll(r.spec).spec : r.spec }}</span></button>
             }
           </div>
           @if (activateWhy(); as why) { <p class="hint warn"><fg-icon name="warn" s /> {{ why }}</p> }
@@ -273,8 +273,8 @@ export class Workshop {
   protected rollForm(r: RollDef): void {
     const name = this.def().cannon?.name ?? 'Cannon';
     this.game.roll({
-      label: `${name} · ${r.label.toLowerCase()}`, spec: r.spec,
-      ...(r.kind === 'attack' ? {} : { mode: 'normal' as const }),
+      label: `${name} · ${r.label.toLowerCase()}`,
+      ...(r.kind === 'attack' ? this.game.attackRoll(r.spec) : { spec: r.spec, mode: 'normal' as const }),
       then: res => { if (r.kind === 'temp') this.protectAmt.set(String(Math.max(1, res.total))); },
     });
   }
@@ -302,7 +302,7 @@ export class Workshop {
   protected castMending(): void {
     const m = this.mending();
     if (!m || !this.game.act({ type: 'cast', spell: m.spell })) return;
-    this.game.roll({ label: `${m.spell} · ${m.roll.label.toLowerCase()}`, spec: m.roll.spec, mode: 'normal', then: r => this.game.act({ type: 'healCannon', amount: Math.max(1, r.total) }) });
+    this.game.roll({ undoAction: 'cast', label: `${m.spell} · ${m.roll.label.toLowerCase()}`, spec: m.roll.spec, mode: 'normal', then: r => this.game.act({ type: 'healCannon', amount: Math.max(1, r.total) }) });
   }
 
   protected range(inRange: boolean): void {

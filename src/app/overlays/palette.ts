@@ -79,7 +79,7 @@ type Part = { text: string; mark: boolean };
           @if (scope() === 'Wiki') {
             <p class="hint">Search any edition or pin pages in the wiki to keep them here.</p>
             <button type="button" class="btn" (click)="openWiki()">Browse wiki →</button>
-          } @else { <p class="hint">Type to search. Quick commands: <code>-12</code> damage, <code>+7</code> heal, <code>t8</code> temporary HP, <code>2d6+3</code> roll, <code>+1h</code> wait.</p> }
+          } @else { <p class="hint">Type to search. Quick commands: <code>-12</code> damage, <code>+7</code> heal, <code>t8</code> temporary HP, <code>2d6+3</code> roll, <code>+1h</code> wait, <code>note …</code> journal.</p> }
           </div>
         }
       </div>
@@ -142,7 +142,7 @@ export class Palette {
     const q = this.query().trim();
     if (this.game.window === 'hud' || this.scope() === 'Actions' || q.length < 2) return '';
     if (this.scope() === 'Wiki') return q;
-    return /^[+−-]?\d|^(cast|roll|attack|use|equip|unequip|r)\s/i.test(q) ? '' : q;
+    return /^[+−-]?\d|^(cast|roll|attack|use|equip|unequip|note|r)\s/i.test(q) ? '' : q;
   });
   protected readonly pending = computed(() => !!this.lookup() && !this.wiki.error() && this.completed() !== this.lookup());
   private queued = false;
@@ -309,6 +309,7 @@ export class Palette {
 
   /** Footer note: only promise undo for changes the undo stack actually holds. */
   protected hint(c: Command): string {
+    if (c.id === 'quick:note') return 'Saved in the session journal';
     if (c.main || c.group === 'Go to' || c.group === 'Settings' || c.group === 'Session' || c.id.startsWith('mode:')) return '';
     if (c.group === 'Rolls' || c.id === 'quick:dice' || c.id === 'roll:death') return 'Logged to the journal';
     return `${MAC ? '⌘Z' : 'Ctrl+Z'} undoes it`;

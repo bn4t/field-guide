@@ -9,7 +9,7 @@
 import { ABILITIES, Ability, CONDITIONS, EXHAUSTION, HOUR, MINUTE, bonus, formatClock, formatDuration, formatRemaining, ordinal, parseDuration, signed } from '../../engine/core';
 import { CastTime, CharacterDef, SpellDef, UseTime } from '../../engine/defs';
 import {
-  Numbers, RollKind, TurnLeft, ac, attackBonus, castable, damageSpec, focusReady, handItem, handItems, lowestSlot, nums, rollAdvice, turnLeft,
+  Numbers, RollKind, TurnLeft, ac, attackBonus, castable, damageSpec, focusReady, handItem, handItems, lowestSlot, nums, rollAdvice, rollExtras, turnLeft,
 } from '../../engine/derive';
 import { Action, GameEvent, Hand, apply, applyAll } from '../../engine/engine';
 import { RollMode, RollResult, average, combineModes, isD20Spec, parseSpec } from '../../engine/dice';
@@ -27,6 +27,8 @@ export interface CommandHost {
   act(action: Action, opts?: { label?: string; quiet?: boolean }): boolean;
   roll(req: RollRequest): unknown;
   toggleToken(kind: 'action' | 'bonus' | 'reaction'): void;
+  logNote(text: string): void;
+  moveOn: Game['moveOn'];
   rollDeathSave(): void;
   rollConcSave(): void;
   open(o: Overlay): void;
@@ -135,7 +137,7 @@ function also(d: Dry, mainKind: GameEvent['kind'] | null, max = 3): Row[] {
   const out: Row[] = [];
   for (const e of d.events) {
     if (!skipped && (mainKind === null || e.kind === mainKind)) { skipped = true; continue; }
-    out.push(['Also', e.text]);
+    out.push(['Also', e.preview ?? e.text]);
   }
   return out.slice(0, max);
 }
@@ -171,7 +173,7 @@ function mk(c: Pick<Command, 'id' | 'group' | 'icon' | 'title' | 'run'> & Partia
 }
 
 /** Mode for a d20 roll: what the tray asks for plus what the character's own state imposes (PHB p. 173). */
-function rollMode(x: X, kind: RollKind | null, ability?: Ability): { mode: RollMode; rows: Row[] } {
+function rollMode(x: X, kind: RollKind | null, ability?: Ability): { mode: RollMode; rows: Row[]; extra: string } {
   const advice = kind ? rollAdvice(x.state, kind, ability) : null;
   const adv = [...(advice?.advantage ?? []), ...(x.rollMode === 'advantage' ? ['set in the tray'] : [])];
   const dis = [...(advice?.disadvantage ?? []), ...(x.rollMode === 'disadvantage' ? ['set in the tray'] : [])];
@@ -183,7 +185,8 @@ function rollMode(x: X, kind: RollKind | null, ability?: Ability): { mode: RollM
   else text = 'Normal. Type adv or dis first to change it';
   const rows: Row[] = [['Mode', text]];
   for (const f of advice?.autoFail ?? []) rows.push(['Careful', cap(f)]);
-  return { mode, rows };
+  for (const b of advice?.bonuses ?? []) rows.push([b.label, b.add]);
+  return { mode, rows, extra: rollExtras(advice) };
 }
 
 interface RollSpec {
@@ -209,9 +212,11 @@ function rollCmd(x: X, r: RollSpec): Command {
   const isD20 = isD20Spec(r.spec);
   const rows: Row[] = [...(r.rows ?? [])];
   let mode: RollMode = 'normal';
+  let spec = r.spec;
   if (isD20) {
     const m = rollMode(x, r.kind ?? null, r.ability);
     mode = m.mode;
+    spec += m.extra;
     rows.push(...m.rows);
   } else {
     const avg = average(r.spec);
@@ -220,13 +225,15 @@ function rollCmd(x: X, r: RollSpec): Command {
   }
   const resetTray = isD20 && x.rollMode !== 'normal';
   const after = r.after;
+  const detail = spec !== r.spec || spec === '1d20' ? spec.replace(/^1d20/, 'd20')
+    : isD20 ? d20Text(parseSpec(spec)?.modifier ?? 0) : spec;
   return mk({
     id: r.id, group: 'Rolls', icon: r.icon ?? 'dice', title: r.title, eyebrow: r.eyebrow, rows, go: 'Roll',
-    detail: r.detail ?? (isD20 ? (r.spec === '1d20' ? 'd20' : d20Text(parseSpec(r.spec)?.modifier ?? 0)) : r.spec),
+    detail: r.detail ?? detail,
     keywords: `roll ${r.keywords ?? ''}`, disabled: r.disabled, ...(r.bias ? { bias: r.bias } : {}),
     run: g => {
       // Non-d20 rolls pass 'normal' explicitly so they don't use up the tray's next-roll mode.
-      g.roll({ label: r.label, spec: r.spec, mode, ...(r.crit ? { crit: true } : {}), ...(after ? { then: res => after(g, res) } : {}) });
+      g.roll({ label: r.label, spec, mode, ...(r.crit ? { crit: true } : {}), ...(after ? { then: res => after(g, res) } : {}) });
       if (resetTray) g.rollMode.set('normal');
     },
   });
@@ -298,7 +305,7 @@ function spellRolls(x: X): Command[] {
     const slot = sp.level > 0 ? lowestSlot(s, sp.level) ?? sp.level : 0;
     sp.rolls(slot).forEach((r, i) => out.push(rollCmd(x, {
       id: `roll:spell:${sp.id}:${i}`, title: `Roll ${sp.name} ${midTitle(r.label, def)}`, label: `${sp.name} · ${r.label}`, spec: r.spec,
-      eyebrow: `Roll · ${sp.name}${sp.level ? ` (${ordinal(slot)} level)` : ''}`, kind: r.kind === 'attack' ? 'attack' : null,
+      eyebrow: `Roll · ${sp.name}${sp.level ? ` (${ordinal(slot)} level)` : ''}`, kind: r.kind === 'attack' ? (sp.range === 'Touch' ? 'attack' : 'ranged-attack') : null,
       keywords: `${sp.name} spell ${r.kind} ${r.label}`, bias: -10,
     })));
   }
@@ -314,7 +321,7 @@ function attacks(x: X): Command[] {
     const b = attackBonus(def, a);
     const dmg = damageSpec(def, a);
     const kind: RollKind = a.melee ? 'attack' : 'ranged-attack';
-    const { mode, rows: modeRows } = rollMode(x, kind);
+    const { mode, rows: modeRows, extra } = rollMode(x, kind);
     const ammo = a.ammo ? def.resources.find(r => r.id === a.ammo) : undefined;
     const variants: { opp: boolean }[] = a.melee ? [{ opp: false }, { opp: true }] : [{ opp: false }];
     for (const v of variants) {
@@ -341,7 +348,7 @@ function attacks(x: X): Command[] {
         keywords: `attack weapon ${a.name} ${a.damageType} ${v.opp ? 'opportunity reaction oa' : ''} ${a.melee ? 'melee' : 'ranged'}`,
         run: g => {
           if (!g.act(action)) return;
-          g.roll({ label: `${a.name} · to hit`, spec: d20(b), mode });
+          g.roll({ undoAction: 'attack', label: `${a.name} · to hit`, spec: d20(b) + extra, mode });
           if (resetTray) g.rollMode.set('normal');
         },
       }));
@@ -383,19 +390,19 @@ function actions(x: X): Command[] {
   if (!c) {
     for (const surprised of [false, true]) {
       const action: Action = { type: 'startCombat', ...(surprised ? { surprised: true } : {}) };
-      const d = dry(x, action);
-      const { mode, rows } = rollMode(x, 'check', 'dex');
+      const d = dry(s.rest ? { ...x, state: { ...s, rest: null } } : x, action);
+      const { mode, rows, extra } = rollMode(x, 'initiative', 'dex');
+      const initiative = d20Text(n.initiative) + extra;
       out.push(mk({
         id: surprised ? 'combat:start:surprised' : 'combat:start', group: 'Actions', icon: 'swords',
-        title: surprised ? 'Start combat, surprised' : 'Start combat', detail: `Then roll initiative ${d20Text(n.initiative)}`,
+        title: surprised ? 'Start combat, surprised' : 'Start combat', detail: `Then roll initiative ${initiative}`,
         eyebrow: 'Combat', go: 'Start and roll initiative', disabled: reason(d),
-        rows: [['Then', `Rolls initiative (${d20Text(n.initiative)}) and records it`], ...(surprised ? [['Surprised', 'No movement or actions on your first turn, no reactions until it ends'] as Row] : []), ...rows],
+        rows: [['Then', `Rolls initiative (${initiative}) and records it`], ...(surprised ? [['Surprised', 'No movement or actions on your first turn, no reactions until it ends'] as Row] : []), ...rows],
         keywords: 'combat fight initiative begin encounter start' + (surprised ? ' surprise ambush' : ''),
-        run: g => {
-          if (!g.act(action)) return;
-          g.roll({ label: 'Initiative', spec: d20(n.initiative), mode, then: r => { g.act({ type: 'setInitiative', value: r.total }, { quiet: true }); } });
+        run: g => g.moveOn(action, () => {
+          g.roll({ undoAction: 'combat start', label: 'Initiative', spec: d20(n.initiative) + extra, mode, then: r => { g.act({ type: 'setInitiative', value: r.total }, { quiet: true }); } });
           if (x.rollMode !== 'normal') g.rollMode.set('normal');
-        },
+        }),
       }));
     }
   } else {
@@ -472,14 +479,14 @@ function actions(x: X): Command[] {
     const stealth = n.skills.find(sk => sk.name === 'Stealth');
     const action: Action = { type: 'combatAction', kind: 'hide', success: true };
     const d = dry(x, action);
-    const { mode, rows } = rollMode(x, 'check', 'dex');
+    const { mode, rows, extra } = rollMode(x, 'check', 'dex');
     out.push(mk({
       id: 'ca:hide', group: 'Actions', icon: 'moon', title: 'Hide', detail: `Action · Stealth ${signed(stealth?.bonus ?? 0)}`, eyebrow: 'Action · Stealth check',
       rows: [['Effect', 'Marks you hidden and rolls Stealth against their passive Perception'], ['If seen', 'Clear Hidden in the inspector'], ['Costs', cost(x, 'action')], ...rows],
       go: 'Hide and roll', disabled: reason(d), keywords: 'action hide stealth sneak hidden',
       run: g => {
         if (!g.act(action)) return;
-        g.roll({ label: 'Stealth · hide', spec: d20(stealth?.bonus ?? 0), mode });
+        g.roll({ undoAction: 'hide', label: 'Stealth · hide', spec: d20(stealth?.bonus ?? 0) + extra, mode });
         if (x.rollMode !== 'normal') g.rollMode.set('normal');
       },
     }));
@@ -583,7 +590,7 @@ function actions(x: X): Command[] {
           go: u.label, disabled: reason(d), keywords: `${r.name} ${r.short} ${u.label} feature use ${r.die ?? ''}`,
           run: g => {
             if (!g.act(action)) return;
-            if (spec) g.roll({ label: u.label, spec, mode: 'normal', ...(v.drink ? { then: res => { g.act({ type: 'heal', amount: Math.max(1, res.total), source: r.name.toLowerCase() }); } } : {}) });
+            if (spec) g.roll({ undoAction: 'use', label: u.label, spec, mode: 'normal', ...(v.drink ? { then: res => { g.act({ type: 'heal', amount: Math.max(1, res.total), source: r.name.toLowerCase() }); } } : {}) });
           },
         }));
       }
@@ -648,15 +655,16 @@ function cannon(x: X): Command[] {
       const action: Action = { type: 'activateCannon', ...(move ? { move: true } : {}) };
       const d = dry(x, action);
       const r0 = form.rolls[0];
-      const resetTray = !!r0 && isD20Spec(r0.spec) && x.rollMode !== 'normal';
+      const attack = r0?.kind === 'attack' ? rollMode(x, 'ranged-attack') : null;
+      const resetTray = !!attack && x.rollMode !== 'normal';
       out.push(mk({
         id: `cannon:fire${move ? ':move' : ''}`, group: 'Actions', icon: 'cog', title: move ? `${cd.name}: move ${cd.moveFt} ft, then ${form.name}` : `${cd.name}: ${form.name}`,
         detail: `Bonus action · ${form.summary}`, eyebrow: `Eldritch Cannon · ${form.name}`, go: r0 ? 'Activate and roll' : 'Activate', disabled: reason(d),
-        rows: [['Effect', form.summary], range, ['Costs', cost(x, 'bonus')], ...(r0 ? [['Rolls', form.rolls.map(r => `${r.label} ${r.spec}`).join(' · ')] as Row] : [])],
+        rows: [['Effect', form.summary], range, ['Costs', cost(x, 'bonus')], ...(r0 ? [['Rolls', form.rolls.map(r => `${r.label} ${r.spec}`).join(' · ')] as Row] : []), ...(attack?.rows ?? [])],
         keywords: `cannon ${cd.name} ${form.name} activate shoot fire bonus ${move ? 'move walk' : ''}`,
         run: g => {
           if (!g.act(action) || !r0) return;
-          g.roll({ label: `${cd.name} · ${r0.label}`, spec: r0.spec, mode: isD20Spec(r0.spec) ? x.rollMode : 'normal' });
+          g.roll({ undoAction: 'activation', label: `${cd.name} · ${r0.label}`, spec: r0.spec + (attack?.extra ?? ''), mode: attack?.mode ?? 'normal' });
           if (resetTray) g.rollMode.set('normal');
         },
       }));
@@ -682,7 +690,7 @@ function cannonRolls(x: X): Command[] {
   const form = cd.forms.find(f => f.id === c0.form);
   return (form?.rolls ?? []).map((r, i) => rollCmd(x, {
     id: `roll:cannon:${form!.id}:${i}`, title: `Roll ${cd.name} ${midTitle(r.label, x.def)}`, label: `${cd.name} · ${r.label}`, spec: r.spec,
-    eyebrow: `Roll · ${cd.name} (${form!.name})`, kind: null, keywords: `cannon ${cd.name} ${form!.name} ${r.kind}`, bias: -10,
+    eyebrow: `Roll · ${cd.name} (${form!.name})`, kind: r.kind === 'attack' ? 'ranged-attack' : null, keywords: `cannon ${cd.name} ${form!.name} ${r.kind}`, bias: -10,
   }));
 }
 
@@ -737,7 +745,7 @@ function rolls(x: X): Command[] {
   out.push(rollCmd(x, {
     id: 'roll:init', title: 'Roll initiative', label: 'Initiative', spec: d20(n.initiative), eyebrow: 'Ability check · Dexterity',
     rows: [['Bonus', `${signed(n.initiative)}${n.half ? `, includes Jack of All Trades ${signed(n.half)}` : ''}`], ['Then', s.combat ? 'Records your initiative for this combat' : 'Start combat to record it, or use Start combat']],
-    kind: 'check', ability: 'dex', keywords: 'init initiative combat order dex',
+    kind: 'initiative', ability: 'dex', keywords: 'init initiative combat order dex',
     after: s.combat ? (g, r) => { g.act({ type: 'setInitiative', value: r.total }, { quiet: true }); } : undefined,
   }));
   {
@@ -901,15 +909,14 @@ function restAndTime(x: X): Command[] {
       rows: [['Heals', `d${def.hitDie} ${signed(con)}`], ['Left', `${s.hitDice}/${def.level}`]], go: 'Spend and roll', disabled: reason(d),
       keywords: 'hit die dice hd spend heal rest',
       run: g => {
-        if (physical) g.roll({ label: 'Hit die', spec: `1d${def.hitDie}`, mode: 'normal', then: r => { g.act({ type: 'spendHitDie', face: r.dice[0]?.kept[0] ?? r.total }); } });
+        if (physical) g.roll({ label: 'Hit die', spec: `1d${def.hitDie}`, mode: 'normal', requireFaces: true, engineFace: true, then: r => { g.act({ type: 'spendHitDie', face: r.total }); } });
         else g.act({ type: 'spendHitDie' });
       },
     }));
-    const df = dry(x, { type: 'finishRest' });
     out.push(mk({
       id: 'rest:finish', group: 'Rest & time', icon: 'check', title: 'Finish the short rest', detail: s.rest.spent ? `${s.rest.spent} Hit Dice spent` : 'No Hit Dice spent',
-      eyebrow: 'Short rest', rows: [...also(df, null), ...(s.rest.song ? [['Song of Rest', `${s.rest.song} extra if you spent a Hit Die`] as Row] : [])], go: 'Finish', disabled: reason(df),
-      keywords: 'rest finish done end short', run: g => { g.act({ type: 'finishRest' }); },
+      eyebrow: 'Short rest', rows: [...(s.rest.song && s.rest.spent ? [['Song of Rest', `${s.rest.song} extra if you spent a Hit Die`] as Row] : [])], go: 'Finish',
+      keywords: 'rest finish done end short', run: g => g.moveOn({ type: 'finishRest' }),
     }));
   }
   for (const [secs, label] of [[MINUTE, '1 minute'], [10 * MINUTE, '10 minutes'], [HOUR, '1 hour']] as const) {
@@ -947,11 +954,12 @@ function restAndTime(x: X): Command[] {
 function waitCmd(x: X, seconds: number, title: string, id: string): Command {
   const now = x.state.clock.now;
   const action: Action = { type: 'advance', seconds, reason: 'waiting' };
-  const d = dry(x, action);
+  // A preview must not report a random Song of Rest roll as though it happened.
+  const d = dry(x.state.rest ? { ...x, state: { ...x.state, rest: null } } : x, action);
   return mk({
     id, group: 'Rest & time', icon: 'clock', title, detail: `${formatClock(now)} → ${formatClock(now + seconds)}`, eyebrow: 'Time',
-    rows: [['Clock', `${formatClock(now)} → ${formatClock(now + seconds)}`], ...also(d, 'time', 4)], go: 'Wait', disabled: reason(d),
-    keywords: 'wait time advance pass skip clock later', run: g => { g.act(action); },
+    rows: [['Clock', `${formatClock(now)} → ${formatClock(now + seconds)}`], ...(x.state.rest ? [['Rest', 'Closes your short rest'] as Row] : []), ...also(d, 'time', 4)], go: 'Wait', disabled: reason(d),
+    keywords: 'wait time advance pass skip clock later', run: g => g.moveOn(action),
   });
 }
 
@@ -1184,6 +1192,18 @@ export function quick(ctx: CommandContext, raw: string): Command[] {
   const lower = t.toLowerCase();
   let m: RegExpExecArray | null;
 
+  const note = /^note(?:\s+(.+))?$/i.exec(raw.trim());
+  if (note) {
+    const text = note[1]?.trim();
+    if (!text) return [placeholder(x, 'Log a journal note', 'scroll', 'Type note followed by a clue or name')];
+    return [mk({
+      id: 'quick:note', group: 'Quick', icon: 'scroll', title: 'Log to journal', detail: text,
+      eyebrow: quickEyebrow(x), rows: [['Note', text]], go: 'Log note', keywords: 'note',
+      disabled: text.length > 500 ? 'Keep the note to 500 characters.' : undefined,
+      run: g => g.logNote(text),
+    })];
+  }
+
   if (t === '-') return [placeholder(x, 'Take damage', 'swords', 'Type the amount, e.g. -12')];
   if (t === '+') return [placeholder(x, 'Heal', 'heart', 'Type the amount, e.g. +7, or a time like +1h')];
 
@@ -1322,6 +1342,7 @@ export function rank(all: Command[], ctx: CommandContext, query: string, recent:
     return [...rec.map(c => ({ ...c, group: 'Recent' as const })), ...rest].slice(0, Math.max(limit, 400));
   }
   const quickCmds = quick(ctx, q);
+  if (/^note(?:\s|$)/i.test(q)) return quickCmds;
   let pool = all;
   let text = q;
   const rm = /^(?:r|roll)\s+(.+)$/i.exec(q);

@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, afterNextRender, computed, inject, 
 import { DAY, HOUR, MINUTE, clockParts, formatClock, formatDuration, parseDuration } from '../../engine/core';
 import { longRestIn } from '../../engine/derive';
 import { Game } from '../game/game';
-import { probe } from '../screens/play/probe';
+import { probe, timeChanges } from '../screens/play/probe';
 import { Icon } from '../ui/ui';
 
 const QUICK = [
@@ -49,9 +49,12 @@ const QUICK = [
 
         <section class="rest-sec">
           <h4>@if (chosen(); as c) {In {{ span(c) }} · until {{ after() }}} @else {Pick a span}</h4>
+          @if (game.state().rest; as rest) {
+            <p class="hint time-caution">This closes your short rest. Spend Hit Dice first. @if (rest.song && rest.spent) { {{ game.settings().physical ? 'Enter your Song of Rest roll next.' : 'Song of Rest rolls automatically.' }} }</p>
+          }
           @if (endings().length) {
             <ul class="ends">@for (e of endings(); track $index) {<li [class.good]="e.tone === 'good'" [class.bad]="e.tone === 'bad'"><fg-icon [name]="e.tone === 'good' ? 'check' : 'clock'" s />{{ e.text }}</li>}</ul>
-          } @else if (chosen()) {
+          } @else if (chosen() && !game.state().rest) {
             <p class="hint">Nothing that’s running ends in that time.</p>
           }
           @if (longRestNote(); as l) { <p class="hint">{{ l }}</p> }
@@ -85,6 +88,8 @@ export class TimeDialog {
   protected readonly reason = signal('');
 
   constructor() {
+    const o = this.game.overlay();
+    if (o?.kind === 'time' && o.seconds) this.secs.set(o.seconds);
     afterNextRender(() => document.getElementById('fg-time-text')?.focus());
   }
 
@@ -99,12 +104,12 @@ export class TimeDialog {
 
   private readonly preview = computed(() => {
     const secs = this.chosen() ?? MINUTE;
-    return probe(this.game.def(), this.game.state(), { type: 'advance', seconds: secs, reason: this.reason().trim() || 'time skip' });
+    const s = this.game.state();
+    return probe(this.game.def(), s.rest ? { ...s, rest: null } : s, { type: 'advance', seconds: secs, reason: this.reason().trim() || 'time skip' });
   });
   protected readonly refused = computed(() => this.preview().ok ? null : this.preview().error);
   protected readonly ok = computed(() => this.preview().ok && this.chosen() !== null);
-  /** What the engine says will end or happen in that span (the first event is the time passing itself). */
-  protected readonly endings = computed(() => this.chosen() && this.preview().ok ? this.preview().events.filter(e => e.kind !== 'time').map(e => ({ text: e.text, tone: e.tone })) : []);
+  protected readonly endings = computed(() => this.chosen() ? timeChanges(this.preview(), this.game.now()) : []);
 
   protected readonly longRestNote = computed(() => {
     const c = this.chosen();
@@ -119,7 +124,7 @@ export class TimeDialog {
   protected go(): void {
     const secs = this.chosen();
     if (secs === null) { this.game.toast('Pick or type how much time passes.', 'bad'); return; }
-    if (this.game.act({ type: 'advance', seconds: secs, reason: this.reason().trim() || 'time skip' })) this.game.close();
+    this.game.moveOn({ type: 'advance', seconds: secs, reason: this.reason().trim() || 'time skip' }, () => this.game.close());
   }
 
   protected setClock(day: HTMLInputElement, hm: HTMLInputElement): void {

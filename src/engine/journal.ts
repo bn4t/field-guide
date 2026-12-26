@@ -3,6 +3,7 @@
  * time and real time, grouped into play sessions. Plus a recap builder.
  */
 import { formatDuration } from './core';
+import type { RollMode } from './dice';
 import { EventKind } from './engine';
 
 export interface JournalEntry {
@@ -11,12 +12,16 @@ export interface JournalEntry {
   at: number;
   /** Real time, ISO string. */
   real: string;
-  kind: EventKind | 'roll' | 'session' | 'legacy' | 'refused';
+  kind: EventKind | 'memo' | 'roll' | 'session' | 'legacy' | 'refused';
   text: string;
   tone?: 'good' | 'bad' | 'info';
   session: number;
   /** Roll detail for kind 'roll'. */
-  roll?: { label: string; total: number; detail: string; nat?: number | null };
+  roll?: {
+    label: string; total: number; detail: string; nat?: number | null;
+    /** Older journals and engine events can omit tray metadata. */
+    spec?: string; mode?: RollMode; physical?: boolean; crit?: boolean;
+  };
   /** On the entry that ends a fight: how many rounds it ran. */
   fight?: { rounds: number };
   /** The combat round it happened in, when one was running (game time stands still within a round). */
@@ -140,9 +145,9 @@ export function recap(j: Journal, n: number | null): Recap {
   const highlights: string[] = [];
   for (const e of list) {
     const dmg = /^Took (\d+) damage/.exec(e.text);
-    if (dmg) damageTaken += Number(dmg[1]);
+    if (e.kind === 'hp' && dmg) damageTaken += Number(dmg[1]);
     const heal = /^Healed (\d+)/.exec(e.text);
-    if (heal) healed += Number(heal[1]);
+    if (e.kind === 'hp' && heal) healed += Number(heal[1]);
     const cast = /^Cast (.+?)(?: \(| as a ritual| —|\.$)/.exec(e.text);
     if (e.kind === 'cast' && cast) spells.set(cast[1], (spells.get(cast[1]) ?? 0) + 1);
     // A fight counts once it has run a round; a start undone straight away isn't one.
@@ -193,7 +198,7 @@ export function restoreJournal(raw: unknown): Journal {
       startedAt: typeof s['startedAt'] === 'number' ? s['startedAt'] : 0, endedAt: typeof s['endedAt'] === 'number' ? s['endedAt'] : null,
     }];
   }) : [];
-  const kinds = new Set(['hp', 'death', 'conc', 'cast', 'resource', 'combat', 'turn', 'time', 'rest', 'effect', 'condition', 'item', 'cannon', 'note', 'edit', 'roll', 'session', 'legacy', 'refused']);
+  const kinds = new Set(['hp', 'death', 'conc', 'cast', 'resource', 'combat', 'turn', 'time', 'rest', 'effect', 'condition', 'item', 'cannon', 'note', 'memo', 'edit', 'roll', 'session', 'legacy', 'refused']);
   const entries = Array.isArray(r['entries']) ? r['entries'].flatMap(x => {
     if (!x || typeof x !== 'object') return [];
     const e = x as Record<string, unknown>;
@@ -207,7 +212,18 @@ export function restoreJournal(raw: unknown): Journal {
     if (typeof e['round'] === 'number' && e['round'] >= 1) out.round = Math.floor(e['round']);
     const fight = e['fight'] as Record<string, unknown> | undefined;
     if (fight && typeof fight === 'object' && typeof fight['rounds'] === 'number' && fight['rounds'] >= 0) out.fight = { rounds: Math.floor(fight['rounds']) };
-    if (rl && typeof rl === 'object' && typeof rl['label'] === 'string' && typeof rl['total'] === 'number') out.roll = { label: rl['label'].slice(0, 120), total: rl['total'], detail: typeof rl['detail'] === 'string' ? rl['detail'].slice(0, 300) : '', nat: typeof rl['nat'] === 'number' ? rl['nat'] : null };
+    if (rl && typeof rl === 'object' && typeof rl['label'] === 'string' && typeof rl['total'] === 'number') {
+      const mode = rl['mode'];
+      out.roll = {
+        label: rl['label'].slice(0, 120), total: rl['total'],
+        detail: typeof rl['detail'] === 'string' ? rl['detail'].slice(0, 300) : '',
+        nat: typeof rl['nat'] === 'number' ? rl['nat'] : null,
+        ...(typeof rl['spec'] === 'string' ? { spec: rl['spec'].slice(0, 200) } : {}),
+        ...(mode === 'normal' || mode === 'advantage' || mode === 'disadvantage' ? { mode } : {}),
+        ...(typeof rl['physical'] === 'boolean' ? { physical: rl['physical'] } : {}),
+        ...(typeof rl['crit'] === 'boolean' ? { crit: rl['crit'] } : {}),
+      };
+    }
     return [out];
   }).slice(-MAX_ENTRIES) : [];
   const nextId = Math.max(typeof r['nextId'] === 'number' ? r['nextId'] : 1, ...entries.map(e => e.id + 1), 1);

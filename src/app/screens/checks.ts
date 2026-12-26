@@ -2,44 +2,13 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { ABILITIES, Ability, Condition } from '../../engine/core';
 import { RollContext, rollAdvice } from '../../engine/derive';
 import { conditionName } from './play/format';
-import { RollMode, RollResult } from '../../engine/dice';
+import { RollMode } from '../../engine/dice';
+import { Check, CheckRolls, skillCheck } from '../game/check-rolls';
 import { Game } from '../game/game';
 import { Icon, sg } from '../ui/ui';
 import { abilityShort, cap, intVal } from './reference/util';
 
-type Kind = 'check' | 'save';
-type Rank = 'exp' | 'prof' | 'half' | '';
-
-interface Check {
-  key: string;
-  /** Shown on the button. */
-  name: string;
-  /** Shown in the last-roll panel and the tray. */
-  label: string;
-  kind: Kind;
-  ability: Ability;
-  bonus: number;
-  rank: Rank;
-  title?: string;
-  init?: boolean;
-}
-
 interface Group { title: string; mod: string; raw: Check | null; rows: Check[] }
-
-interface Shown {
-  id: number;
-  check: Check;
-  roll: number;
-  d20: number | null;
-  faces: number[];
-  mode: RollMode;
-  detail: string;
-  /** More than the d20 was rolled (Bless): show the full detail. */
-  extra: boolean;
-  adds: { label: string; value: number }[];
-  flash: boolean;
-  flashLabel: string | null;
-}
 
 const MODE: Record<RollMode, string> = { normal: 'normal', advantage: 'advantage', disadvantage: 'disadvantage' };
 
@@ -52,9 +21,9 @@ const MODE: Record<RollMode, string> = { normal: 'normal', advantage: 'advantage
     <div class="hd">
       <h2>Checks &amp; saves</h2>
       <div class="passives">
-        <span class="tag" title="10 + Perception">Passive Perception {{ n().passivePerception }}</span>
-        <span class="tag" title="10 + Investigation">Investigation {{ n().passiveInvestigation }}</span>
-        <span class="tag" title="10 + Insight">Insight {{ n().passiveInsight }}</span>
+        <span class="tag" title="10 + Perception including ongoing flat bonuses and advantage or disadvantage">Passive Perception {{ n().passivePerception + checks.passiveAdjustment() }}</span>
+        <span class="tag" title="10 + Investigation including ongoing flat bonuses and advantage or disadvantage">Investigation {{ n().passiveInvestigation + checks.passiveAdjustment() }}</span>
+        <span class="tag" title="10 + Insight including ongoing flat bonuses and advantage or disadvantage">Insight {{ n().passiveInsight + checks.passiveAdjustment() }}</span>
       </div>
     </div>
     <div class="cgrid">
@@ -126,7 +95,7 @@ const MODE: Record<RollMode, string> = { normal: 'normal', advantage: 'advantage
 
       <aside class="lastroll" aria-label="Last check" aria-live="polite">
         @if (cur(); as c) {
-          <div class="lr-l">{{ c.check.kind === 'save' ? 'Last save' : 'Last check' }}<span>{{ modeName(c.mode) }}</span></div>
+          <div class="lr-l">{{ c.check.kind === 'save' ? 'Last save' : 'Last check' }}<span>{{ modeName(c.mode) }}</span><button type="button" class="ib" aria-label="Clear last check" (click)="checks.clear()"><fg-icon name="x" s /></button></div>
           <div>
             <div class="lr-t">{{ c.check.label }}</div>
             @for (t of [total()]; track t) { <div class="lr-n num pop">{{ t }}</div> }
@@ -148,14 +117,14 @@ const MODE: Record<RollMode, string> = { normal: 'normal', advantage: 'advantage
           }
 
           @if (flash(); as f) {
-            @if (c.flash) {
-              <div class="flash used"><span><b>Flash of Genius added.</b> Reaction spent, {{ f.left }} left.</span>
-                @if (canUndoFlash()) { <div><button class="btn ghost" type="button" (click)="undoFlash()"><fg-icon name="undo" s />Undo</button></div> }
+            @if (checks.flashed()) {
+              <div class="flash used"><span><b>Flash of Genius added.</b> {{ game.combat() ? 'Reaction spent · ' : '' }}{{ f.left }} left.</span>
+                @if (checks.canUndoFlash()) { <div><button class="btn ghost" type="button" (click)="checks.undoFlash()"><fg-icon name="undo" s />Undo</button></div> }
               </div>
             } @else if (!advice()?.autoFail?.length || c.check.kind === 'check') {
               @if (f.left > 0 && f.reaction) {
-                <div class="flash"><span><b>Flash of Genius</b> makes it <b>{{ total() + f.bonus }}</b>. Uses your reaction · {{ f.left }} left.</span>
-                  <div><button class="btn" type="button" (click)="applyFlash()"><fg-icon name="sparkle" s />Add {{ sg(f.bonus) }}</button></div>
+                <div class="flash"><span><b>Flash of Genius</b> makes it <b>{{ total() + f.bonus }}</b>. {{ game.combat() ? 'Uses your reaction · ' : '' }}{{ f.left }} left.</span>
+                  <div><button class="btn" type="button" (click)="checks.applyFlash()"><fg-icon name="sparkle" s />Add {{ sg(f.bonus) }}</button></div>
                 </div>
               } @else {
                 <div class="flash used"><span>Flash of Genius: {{ f.left > 0 ? 'no reaction left right now.' : 'no uses left until a long rest.' }}</span></div>
@@ -172,7 +141,7 @@ const MODE: Record<RollMode, string> = { normal: 'normal', advantage: 'advantage
           <div>
             <div class="isl">Ally’s bonus die<span class="ck-sub">Guidance, Inspiration</span></div>
             <div class="bonus">
-              @for (d of [4, 6, 8]; track d) { <button class="btn" type="button" (click)="addDie(d)">+d{{ d }}</button> }
+              @for (d of [4, 6, 8]; track d) { <button class="btn" type="button" (click)="checks.addDie(d)">+d{{ d }}</button> }
               <button class="btn" type="button" [attr.aria-pressed]="nOpen()" (click)="nOpen.set(!nOpen())">+n</button>
             </div>
             @if (nOpen()) {
@@ -221,14 +190,17 @@ export class ChecksScreen {
       return q.split(/\s+/).every(word => title.includes(word));
     });
   });
-  protected readonly cur = signal<Shown | null>(null);
-  protected readonly hist = signal<{ id: number; label: string; total: number }[]>([]);
+  protected readonly checks = inject(CheckRolls);
+  protected readonly cur = this.checks.cur;
+  protected readonly hist = this.checks.hist;
+  protected readonly flash = this.checks.flash;
+  protected readonly total = this.checks.total;
+  protected readonly breakdown = this.checks.breakdown;
   protected readonly nOpen = signal(false);
   protected readonly nText = signal('');
   protected readonly ally = signal('');
   /** What the next save is against, for traits like Gnome Cunning (magic) and Fey Ancestry (charmed). */
   protected readonly vs = signal<'magic' | Condition | null>(null);
-  private seq = 1;
 
   protected readonly against = computed(() => (this.def().saveAdvantages ?? []).map(a => ({
     key: a.vs, label: a.vs === 'magic' ? 'magic' : `being ${conditionName(a.vs).toLowerCase()}`,
@@ -259,11 +231,7 @@ export class ChecksScreen {
         bonus: n.checks[a.id], rank: half ? 'half' : '',
         title: `Plain ${a.name} check, no skill${half ? ` (Jack of All Trades ${sg(half)} included)` : ''}`,
       };
-      const rows: Check[] = n.skills.filter(s => s.ability === a.id).map(s => ({
-        key: `skill:${s.name}`, name: s.name, label: s.name, kind: 'check', ability: s.ability, bonus: s.bonus,
-        rank: s.rank === 2 ? 'exp' : s.rank === 1 ? 'prof' : half ? 'half' : '',
-        title: s.rank === 2 ? `${s.name}: expertise` : s.rank === 1 ? `${s.name}: proficient` : half ? `${s.name}: Jack of All Trades ${sg(half)}` : s.name,
-      }));
+      const rows = n.skills.filter(s => s.ability === a.id).map(s => skillCheck(s, half));
       if (a.id === 'dex') rows.push({ key: 'init', name: 'Initiative', label: 'Initiative', kind: 'check', ability: 'dex', bonus: n.initiative, rank: half ? 'half' : '', init: true, title: 'Initiative: a Dexterity check' });
       return [a.id, { title: a.name, mod: sg(n.mods[a.id]), raw, rows }];
     }));
@@ -340,96 +308,19 @@ export class ChecksScreen {
     return c ? rollAdvice(this.game.state(), c.check.init ? 'initiative' : c.check.kind, c.check.ability, this.ctx()) : null;
   });
 
-  protected readonly flash = computed(() => {
-    const def = this.def();
-    const f = def.flashOfGenius;
-    if (!f) return null;
-    const t = this.game.turn();
-    return {
-      bonus: f.bonus, range: f.rangeFt,
-      left: this.game.state().resources[f.resource] ?? 0,
-      reaction: !this.game.incapacitated() && (t ? t.reaction : true),
-    };
-  });
-
-  protected readonly total = computed(() => {
-    const c = this.cur();
-    if (!c) return 0;
-    return c.roll + (c.flash ? this.def().flashOfGenius?.bonus ?? 0 : 0) + c.adds.reduce((n, a) => n + a.value, 0);
-  });
-
-  protected readonly breakdown = computed(() => {
-    const c = this.cur();
-    if (!c) return '';
-    const b = c.check.bonus;
-    const die = c.d20 !== null && !c.extra
-      ? `d20 ${c.mode !== 'normal' && c.faces.length > 1 ? `${c.faces.join('/')}→${c.d20}` : c.d20} ${b < 0 ? '−' : '+'} ${Math.abs(b)}`
-      : c.detail;
-    const parts = [die];
-    if (c.flash) parts.push(`+ ${this.def().flashOfGenius?.bonus ?? 0} Flash`);
-    for (const a of c.adds) parts.push(`${a.value < 0 ? '−' : '+'} ${Math.abs(a.value)}${a.label ? ` ${a.label}` : ''}`);
-    return parts.join(' ');
-  });
-
-  protected readonly canUndoFlash = computed(() => {
-    const c = this.cur();
-    return !!c?.flashLabel && this.game.canUndo() && this.game.undoLabel() === c.flashLabel;
-  });
-
   protected modeName(m: RollMode): string { return MODE[m]; }
 
   // ── Rolling ───────────────────────────────────────────────────
 
   protected roll(check: Check, mode?: RollMode, replace = false): void {
-    // Advantage or disadvantage from your own state applies when the tray is on Normal; effect dice (Bless) are added.
-    const adv = rollAdvice(this.game.state(), check.init ? 'initiative' : check.kind, check.ability, check.kind === 'save' ? this.ctx() : {});
-    const auto = !mode && this.game.rollMode() === 'normal' && adv.mode !== 'normal' && !adv.autoFail.length ? adv.mode : undefined;
     const label = check.kind === 'save' && this.vs() ? `${check.label} vs ${this.vs() === 'magic' ? 'magic' : conditionName(this.vs()!).toLowerCase()}` : check.label;
-    this.game.roll({
-      label, spec: this.game.d20Spec(check.bonus, adv), ...(mode ?? auto ? { mode: mode ?? auto } : {}),
-      then: r => this.show(check, r, replace),
-    });
-  }
-
-  private show(check: Check, r: RollResult, replace: boolean): void {
-    const prev = this.cur();
-    if (prev && !replace) this.hist.update(h => [{ id: prev.id, label: prev.check.label, total: this.total() }, ...h].slice(0, 5));
-    const d20 = r.dice.find(d => d.sides === 20);
-    this.cur.set({
-      id: this.seq++, check, roll: r.total, d20: r.d20, faces: d20?.rolls ?? [], mode: r.mode, detail: r.detail, extra: r.dice.length > 1,
-      adds: [], flash: false, flashLabel: null,
-    });
+    this.checks.roll(check, mode, replace, check.kind === 'save' ? this.ctx() : {}, label);
     this.nOpen.set(false);
-  }
-
-  protected applyFlash(): void {
-    const c = this.cur();
-    if (!c) return;
-    const label = `Flash of Genius on ${c.check.label}`;
-    if (this.game.act({ type: 'flashOfGenius', target: `${this.def().short}’s ${c.check.label}` }, { label })) {
-      this.cur.update(x => (x && x.id === c.id ? { ...x, flash: true, flashLabel: label } : x));
-    }
-  }
-
-  protected undoFlash(): void {
-    const c = this.cur();
-    if (!c || !this.canUndoFlash()) return;
-    this.game.undo();
-    this.cur.set({ ...c, flash: false, flashLabel: null });
   }
 
   protected allyFlash(): void {
     const who = this.ally().trim();
     if (this.game.act({ type: 'flashOfGenius', target: who || 'an ally’s check or save' })) this.ally.set('');
-  }
-
-  protected addDie(sides: number): void {
-    const c = this.cur();
-    if (!c) return;
-    this.game.roll({
-      label: `${c.check.label} · ally’s d${sides}`, spec: `1d${sides}`, mode: 'normal',
-      then: r => this.cur.update(x => (x && x.id === c.id ? { ...x, adds: [...x.adds, { label: `d${sides}`, value: r.total }] } : x)),
-    });
   }
 
   protected addN(): void {

@@ -27,7 +27,18 @@ export class KvStore {
           if (k !== null) this.mem.set(k, localStorage.getItem(k) ?? '');
         }
       } catch { /* storage blocked: keep an in-memory session */ }
-      if (typeof window !== 'undefined') window.addEventListener('storage', e => { if (e.key) this.external(e.key, e.newValue); });
+      if (typeof window !== 'undefined') window.addEventListener('storage', e => {
+        if (!e.key) return;
+        if (!e.storageArea) { this.external(e.key, e.newValue); return; }
+        // Browser tabs get one queued event per key. Read the current board together,
+        // so a later input can't overwrite a journal update still waiting in that queue.
+        const board = /^fg\.(?:state|journal|dice)\.(.+)$/.exec(e.key);
+        const keys = board ? ['state', 'journal', 'dice'].map(k => `fg.${k}.${board[1]}`) : [e.key];
+        for (const key of keys) {
+          const latest = e.storageArea.getItem(key);
+          if (this.get(key) !== latest && !this.unsaved.has(key)) this.external(key, latest);
+        }
+      });
     }
   }
 

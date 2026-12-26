@@ -16,12 +16,13 @@ const FILTERS: { id: string; label: string; kinds: Kind[] }[] = [
   { id: 'combat', label: 'Combat', kinds: ['combat', 'turn'] },
   { id: 'rest', label: 'Rest & time', kinds: ['rest', 'time', 'effect'] },
   { id: 'gear', label: 'Gear', kinds: ['item', 'resource', 'cannon', 'condition'] },
-  { id: 'other', label: 'Notes', kinds: ['note', 'edit', 'session', 'legacy', 'refused'] },
+  { id: 'notes', label: 'Notes', kinds: ['memo'] },
+  { id: 'other', label: 'Other', kinds: ['note', 'edit', 'session', 'legacy', 'refused'] },
 ];
 
 const ICON: Record<Kind, string> = {
   hp: 'heart', death: 'warn', conc: 'sparkle', cast: 'wand', resource: 'bolt', combat: 'swords', turn: 'play', time: 'clock', rest: 'moon',
-  effect: 'sparkle', condition: 'warn', item: 'bag', cannon: 'cog', note: 'scroll', edit: 'lock', roll: 'dice', session: 'pin', legacy: 'folder', refused: 'warn',
+  effect: 'sparkle', condition: 'warn', item: 'bag', cannon: 'cog', note: 'scroll', memo: 'pin', edit: 'lock', roll: 'dice', session: 'pin', legacy: 'folder', refused: 'warn',
 };
 
 const PAGE = 300;
@@ -36,6 +37,7 @@ const PAGE = 300;
       <h2>Session journal</h2>
       <p>{{ game.def().short }} · {{ game.campaign() }}</p>
       <div class="act">
+        <button class="btn" type="button" (click)="game.open({ kind: 'notes' })"><fg-icon name="scroll" s />Notes</button>
         <button class="btn ghost" type="button" (click)="game.go('library')"><fg-icon name="folder" s />Switch game</button>
         <button class="btn pri" type="button" (click)="game.go('play')"><fg-icon name="play" s />Back to play</button>
       </div>
@@ -87,7 +89,11 @@ const PAGE = 300;
                 <button class="btn pri" type="button" (click)="game.selectSession(s.n)">Resume session {{ s.n }}</button>
               }
             }
-            <button class="btn" type="button" [disabled]="!list().length" (click)="copy()"><fg-icon name="scroll" s />Copy recap</button>
+            @if (filter() === 'notes') {
+              <button class="btn" type="button" [disabled]="!filtered().length" (click)="copyNotes()" title="Copy matching journal notes, oldest first"><fg-icon name="pin" s />Copy notes</button>
+            } @else {
+              <button class="btn" type="button" [disabled]="!list().length" (click)="copy()"><fg-icon name="scroll" s />Copy recap</button>
+            }
           </span>
         </div>
         <p class="jr-line">{{ meta() }}</p>
@@ -95,21 +101,23 @@ const PAGE = 300;
           <p class="hint">This older session has a recap only. Separate stats weren’t recorded.</p>
         }
 
-        <div class="recap">
-          <div><small>Damage taken</small><b class="num">{{ r().damageTaken }}</b><span>{{ r().downs ? r().downs + '× to 0 HP' : 'Never dropped' }}</span></div>
-          <div><small>Healed</small><b class="num">{{ r().healed }}</b><span>HP regained</span></div>
-          <div><small>Spells cast</small><b class="num">{{ spellCount() }}</b><span [title]="spellList()">{{ spellList() || 'None' }}</span></div>
-          <div><small>Fights</small><b class="num">{{ r().combats }}</b><span>{{ r().rounds }} round{{ r().rounds === 1 ? '' : 's' }}</span></div>
-          <div><small>Rests</small><b class="num">{{ r().shortRests + r().longRests }}</b><span>{{ r().shortRests }} short · {{ r().longRests }} long</span></div>
-          <div><small>Natural 20s</small><b class="num">{{ r().nat20s }}</b><span>{{ r().nat1s }} natural 1{{ r().nat1s === 1 ? '' : 's' }}</span></div>
-          <div><small>At the table</small><b class="num">{{ realTime() || '–' }}</b><span>{{ r().entries }} {{ r().entries === 1 ? 'entry' : 'entries' }}</span></div>
-          <div><small>In the game</small><b class="num">{{ r().gameDuration ? dur(r().gameDuration!) : '–' }}</b><span>{{ gameSpan() }}</span></div>
-        </div>
+        @if (filter() !== 'notes') {
+          <div class="recap">
+            <div><small>Damage taken</small><b class="num">{{ r().damageTaken }}</b><span>{{ r().downs ? r().downs + '× to 0 HP' : 'Never dropped' }}</span></div>
+            <div><small>Healed</small><b class="num">{{ r().healed }}</b><span>HP regained</span></div>
+            <div><small>Spells cast</small><b class="num">{{ spellCount() }}</b><span [title]="spellList()">{{ spellList() || 'None' }}</span></div>
+            <div><small>Fights</small><b class="num">{{ r().combats }}</b><span>{{ r().rounds }} round{{ r().rounds === 1 ? '' : 's' }}</span></div>
+            <div><small>Rests</small><b class="num">{{ r().shortRests + r().longRests }}</b><span>{{ r().shortRests }} short · {{ r().longRests }} long</span></div>
+            <div><small>Natural 20s</small><b class="num">{{ r().nat20s }}</b><span>{{ r().nat1s }} natural 1{{ r().nat1s === 1 ? '' : 's' }}</span></div>
+            <div><small>At the table</small><b class="num">{{ realTime() || '–' }}</b><span>{{ r().entries }} {{ r().entries === 1 ? 'entry' : 'entries' }}</span></div>
+            <div><small>In the game</small><b class="num">{{ r().gameDuration ? dur(r().gameDuration!) : '–' }}</b><span>{{ gameSpan() }}</span></div>
+          </div>
 
-        @if (r().highlights.length) {
-          <ul class="jr-hl" aria-label="Highlights">
-            @for (h of r().highlights; track $index) { <li><fg-icon name="sparkle" s />{{ h }}</li> }
-          </ul>
+          @if (r().highlights.length) {
+            <ul class="jr-hl" aria-label="Highlights">
+              @for (h of r().highlights; track $index) { <li><fg-icon name="sparkle" s />{{ h }}</li> }
+            </ul>
+          }
         }
 
         <div class="jr-tools">
@@ -123,15 +131,19 @@ const PAGE = 300;
 
         <div class="jr-list" #entries role="list" aria-label="Entries, newest first">
           @for (e of shown(); track e.id) {
-            <div class="je" role="listitem" [class.good]="tone(e) === 'good'" [class.bad]="tone(e) === 'bad'" [title]="fullDate(e.real)">
-              <span class="tm">{{ clock(e.at) }}</span>
+            <div class="je" role="listitem" [class.jr-note]="e.kind === 'memo'" [class.good]="tone(e) === 'good'" [class.bad]="tone(e) === 'bad'" [title]="fullDate(e.real)">
+              <span class="tm">{{ clock(e.at) }}@if (e.kind === 'memo' && (e.round || selected() === 'all')) {
+                <small>@if (selected() === 'all') {Session {{ e.session }} }@if (e.round) {R{{ e.round }}}</small>
+              }</span>
               <span class="k"><fg-icon [name]="icon(e.kind)" s /></span>
               <span class="tx">{{ e.text }}</span>
               <span class="rt">@if (e.roll) {<span>{{ e.roll.detail }}</span>@if (e.roll.nat === 20) {<b class="jr-nat good"> nat 20</b>} @else if (e.roll.nat === 1) {<b class="jr-nat bad"> nat 1</b>}}</span>
             </div>
           } @empty {
             <div class="empty">
-              @if (list().length) {
+              @if (filter() === 'notes' && !counts()['notes']) {
+                No journal notes here yet. Use <b>Log to journal</b> in Notes to save a clue.
+              } @else if (list().length) {
                 No matches. <button class="link" type="button" (click)="clearFilters()">Clear filters</button>
               } @else { No entries in this session. }
             </div>
@@ -164,8 +176,16 @@ export class JournalScreen {
   private readonly tick = signal(Date.now());
 
   constructor() {
-    const focus = journalFocus();
-    if (focus !== null) { this.picked.set(focus); journalFocus.set(null); }
+    effect(() => {
+      const focus = journalFocus();
+      if (focus === null) return;
+      if (focus === 'notes') {
+        this.picked.set(null);
+        this.text.set('');
+        this.setFilter('notes');
+      } else this.pick(focus);
+      journalFocus.set(null);
+    });
     const t = setInterval(() => this.tick.set(Date.now()), 30_000);
     inject(DestroyRef).onDestroy(() => clearInterval(t));
     effect(() => { const el = this.rn(); if (el) queueMicrotask(() => { el.nativeElement.focus(); el.nativeElement.select(); }); });
@@ -240,7 +260,12 @@ export class JournalScreen {
     if (list) list.scrollTop = 0;
   }
   protected clearFilters(): void { this.text.set(''); this.setFilter('all'); }
-  protected pick(n: number | 'all'): void { this.picked.set(n); this.clearFilters(); this.renaming.set(false); }
+  protected pick(n: number | 'all'): void {
+    this.picked.set(n);
+    this.text.set('');
+    this.setFilter(this.filter() === 'notes' ? 'notes' : 'all');
+    this.renaming.set(false);
+  }
   protected setFilter(id: string): void { this.filter.set(id); this.resetList(); }
   protected search(e: Event): void { this.text.set((e.target as HTMLInputElement).value); this.resetList(); }
 
@@ -252,6 +277,16 @@ export class JournalScreen {
     if (value.trim() !== s.title) this.game.renameSession(s.n, value);
   }
   protected cancel(): void { this.renaming.set(false); }
+
+  protected async copyNotes(): Promise<void> {
+    const all = this.selected() === 'all';
+    const lines = [...this.filtered()].reverse().map(e => {
+      const prefix = all ? 'Session ' + e.session + ' · ' : '';
+      return prefix + formatClock(e.at) + (e.round ? ' · R' + e.round : '') + ' — ' + e.text;
+    });
+    const ok = await copyText(lines.join('\n'));
+    this.game.toast(ok ? 'Journal notes copied.' : 'Couldn’t reach the clipboard.', ok ? 'good' : 'bad', false, 3000);
+  }
 
   protected async copy(): Promise<void> {
     const n = this.selected();

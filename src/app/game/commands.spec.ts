@@ -13,6 +13,8 @@ function fakeHost(): { host: CommandHost; calls: Call[] } {
     act: a => { calls.push(['act', a]); return true; },
     roll: r => { calls.push(['roll', r]); return null; },
     toggleToken: k => { calls.push(['token', k]); },
+    moveOn: (a, after) => { calls.push(['act', a]); after?.(); },
+    logNote: t => { calls.push(['note', t]); },
     rollDeathSave: () => { calls.push(['deathSave']); },
     rollConcSave: () => { calls.push(['concSave']); },
     open: o => { calls.push(['open', o]); },
@@ -51,6 +53,15 @@ const byTitle = (list: Command[], title: string) => list.find(c => c.title === t
 const run = (c: Command | undefined) => { const f = fakeHost(); expect(c).toBeDefined(); c!.run(f.host); return f.calls; };
 
 describe('quick syntax', () => {
+  it('keeps dictated names intact and only offers to log the note', () => {
+    const x = ctx(ARTIFICER);
+    const note = 'Meet Nera at the Gilded Goose – after midnight';
+    const matches = rank(commands(x), x, 'note ' + note);
+    expect(matches).toHaveLength(1);
+    expect(run(matches[0])).toEqual([['note', note]]);
+    expect(quick(x, 'note ' + 'a'.repeat(501))[0].disabled).toContain('500');
+  });
+
   it('-12 takes damage and previews the new HP', () => {
     const [c] = quick(ctx(ARTIFICER), '-12');
     expect(c.title).toBe('Take 12 damage');
@@ -125,6 +136,16 @@ describe('rolls', () => {
       expect(c.title).toBe('Roll Stealth');
       const calls = run(c);
       expect(calls[0][1]).toMatchObject({ label: 'Stealth', spec: '1d20+2', mode: 'normal' });
+    }
+  });
+
+  it('includes initiative-only effects in HUD combat start and palette initiative', () => {
+    const state = after(ARTIFICER, [{ type: 'addEffect', name: 'Ambush', seconds: 60,
+      mods: { adv: ['initiative'], dice: [{ on: ['initiative'], add: '1d4' }] } }]);
+    const list = commands(ctx(ARTIFICER, state));
+    for (const id of ['combat:start', 'roll:init']) {
+      const calls = run(list.find(c => c.id === id));
+      expect(calls.find(c => c[0] === 'roll')?.[1]).toMatchObject({ mode: 'advantage', spec: '1d20+2+1d4' });
     }
   });
 
